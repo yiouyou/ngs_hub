@@ -724,7 +724,7 @@ def create_ngs_user_account(payload):
 
 
 @frappe.whitelist()
-def get_portal_context():
+def get_portal_context(project=None):
 	from ngs_hub.api.project_qc import customer_projects
 
 	customer = get_current_customer()
@@ -763,7 +763,7 @@ def get_portal_context():
 			order_by="modified desc",
 			limit=20,
 		))
-		data["projects"] = customer_projects(customer)
+		data["projects"] = customer_projects(customer, project)
 	data["services"] = frappe.get_all(
 		"NGS Service Catalog",
 		filters={"enabled": 1},

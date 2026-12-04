@@ -11,12 +11,19 @@ after_install = "ngs_hub.install.ensure_ngs_defaults"
 after_migrate = "ngs_hub.install.ensure_ngs_defaults"
 
 extend_doctype_class = {
-	"Email Queue": ["ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin"],
+	"Email Queue": [
+		"ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin",
+		"ngs_hub.api.qc_notifications.QCEmailQueueGuardMixin",
+	],
 	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin"],
 }
 
 doc_events = {
 	"File": {"after_insert": "ngs_hub.api.purchase_authorization.queue_purchase_attachment"},
+}
+
+scheduler_events = {
+	"cron": {"*/5 * * * *": ["ngs_hub.api.qc_notifications.queue_pending_notices"]},
 }
 
 fixtures = [
@@ -110,7 +117,7 @@ add_to_apps_screen = [
 
 # include js, css files in header of web template
 web_include_css = "/assets/ngs_hub/css/portal.css?v=20260620d"
-web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620d"
+web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620e"
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "ngs_hub/public/scss/website"

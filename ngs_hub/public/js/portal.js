@@ -29,11 +29,21 @@
 
 	function setLoginTarget(target) {
 		if (!target) return;
+		const isLogin = window.location.pathname === '/login';
+		const params = isLogin ? new URLSearchParams(window.location.search) : null;
+		const redirect = params?.get('redirect-to') || '';
+		const projectPath = '/ngs_account?';
+		if (target === '/ngs_account' && redirect.startsWith(projectPath)) {
+			const query = new URLSearchParams(redirect.slice(projectPath.length));
+			const project = query.get('project');
+			if (query.get('tab') === 'projects' && project && project.length <= 140) {
+				target = projectPath + new URLSearchParams({ tab: 'projects', project }).toString();
+			}
+		}
 		if (window.localStorage) {
 			window.localStorage.setItem('last_visited', target);
 		}
-		if (window.location.pathname === '/login') {
-			const params = new URLSearchParams(window.location.search);
+		if (params) {
 			params.set('redirect-to', target);
 			window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}${window.location.hash}`);
 		}

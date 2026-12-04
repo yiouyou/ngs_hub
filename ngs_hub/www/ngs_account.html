@@ -1283,7 +1283,9 @@ frappe.ready(() => {
   let purchaseAuthorizations = [];
 
   async function load() {
-    const response = await frappe.call('ngs_hub.api.portal.get_portal_context');
+    const params = new URLSearchParams(window.location.search);
+    const project = params.get('tab') === 'projects' ? params.get('project') : null;
+    const response = await frappe.call('ngs_hub.api.portal.get_portal_context', { project });
     render(response.message || {});
     const authorizations = await frappe.call('ngs_hub.api.portal.get_purchase_authorizations');
     purchaseAuthorizations = authorizations.message || [];

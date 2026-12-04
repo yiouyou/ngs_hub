@@ -52,8 +52,8 @@ def _receive(order, batch, ids, **extra):
 		[{"id": f"S-{i}", "return_requested": "Yes" if i == 1 else "Unconfirmed"} for i in ids], **extra)
 
 
-def _qc(context, receipt, sample, key, *, state="PASS", submitted=True, report=False):
-	doctype = project_qc.LIBRARIES["dna"]
+def _qc(context, receipt, sample, key, *, state="PASS", submitted=True, report=False, library_type="dna"):
+	doctype = project_qc.LIBRARIES[library_type]
 	library = f"LIB-P2-{key}-{sample[-11:]}-{uuid4().hex[:4]}"
 	frappe.get_doc({"doctype": doctype, "name": library, "docstatus": int(submitted),
 		"customer": context["customer"], "project": receipt["project"], "sample_transfer": receipt["transfer"],

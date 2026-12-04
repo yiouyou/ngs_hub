@@ -47,15 +47,18 @@ def _linked(library, sample, transfer, project):
 	)
 
 
-def _lookup_library_links(library):
+def _lookup_library_links(library, *, for_update=False):
 	sample = frappe.db.get_value(SAMPLE, library.sample_info,
-		["name", "customer", "project", "sample_transfer", "docstatus"], as_dict=True) if library.sample_info else None
+		["name", "customer", "project", "sample_transfer", "docstatus", "sample_name", "intake_sample_id"],
+		as_dict=True, for_update=for_update) if library.sample_info else None
 	transfer = frappe.db.get_value(TRANSFER, sample.sample_transfer,
-		["name", "customer", "project", "docstatus"], as_dict=True) if sample and sample.sample_transfer else None
+		["name", "customer", "project", "docstatus", "intake_batch_ref"],
+		as_dict=True, for_update=for_update) if sample and sample.sample_transfer else None
 	project = frappe.db.get_value(PROJECT, sample.project,
-		["name", "customer", "docstatus", "intake_order"], as_dict=True) if sample and sample.project else None
+		["name", "customer", "docstatus", "intake_order"], as_dict=True,
+		for_update=for_update) if sample and sample.project else None
 	if project and project.intake_order and frappe.db.get_value(
-		"NGS Order", project.intake_order, "customer",
+		"NGS Order", project.intake_order, "customer", for_update=for_update,
 	) != project.customer:
 		project = None
 	return sample, transfer, project
@@ -71,6 +74,8 @@ def _private_artifact(doctype, library, field):
 
 @frappe.whitelist(methods=["POST"])
 def publish_library_qc(library_type, library_name):
+	from ngs_hub.api.qc_notifications import record_release_notice
+
 	if not {"NGS Internal Staff", "System Manager"}.intersection(frappe.get_roles()):
 		frappe.throw(_("Only lab staff may publish QC."), frappe.PermissionError)
 	doctype = _library_type(library_type)
@@ -78,7 +83,8 @@ def publish_library_qc(library_type, library_name):
 	library.check_permission("write")
 	if library.docstatus != 1 or library.qc_status not in ("PASS", "FAIL"):
 		frappe.throw(_("Only a submitted library with a final QC result can be released."))
-	if not _linked(library, *_lookup_library_links(library)):
+	sample, transfer, project = _lookup_library_links(library)
+	if not _linked(library, sample, transfer, project):
 		frappe.throw(_("The customer, project, sample and receipt links do not agree."))
 	if any(library.get(field) and not _private_artifact(doctype, library, field) for field in ARTIFACTS.values()):
 		frappe.throw(_("Attach QC reports privately to their library fields before publishing."))
@@ -87,6 +93,8 @@ def publish_library_qc(library_type, library_name):
 		released = now_datetime()
 		frappe.db.set_value(doctype, library.name, {"customer_qc_released_at": released,
 			"customer_qc_released_by": frappe.session.user})
+		if library.qc_status == "PASS":
+			record_release_notice(library_type, library, sample, transfer, project)
 	return {"name": library.name, "released_at": released}
 
 
@@ -110,14 +118,20 @@ def download_library_qc(library_type, library_name, artifact):
 	frappe.local.response.type = "download"
 
 
-def customer_projects(customer):
+def customer_projects(customer, selected_project=None):
 	if not customer or _portal_customer() != customer:
 		return []
-	projects = frappe.get_all(PROJECT,
-		filters={"customer": customer, "docstatus": ("<", 2)},
-		fields=["name", "class_type", "modified", "customer", "docstatus",
-			"intake_order", "intake_order_item", "intake_expected_samples", "intake_released_at"],
+	filters = {"customer": customer, "docstatus": ("<", 2)}
+	fields = ["name", "class_type", "modified", "customer", "docstatus",
+		"intake_order", "intake_expected_samples", "intake_released_at"]
+	projects = frappe.get_all(PROJECT, filters=filters, fields=fields,
 		order_by="modified desc", limit_page_length=20)
+	if selected_project and isinstance(selected_project, str) and not any(
+		row.name == selected_project for row in projects
+	):
+		selected = frappe.db.get_value(PROJECT, {**filters, "name": selected_project}, fields, as_dict=True)
+		if selected:
+			projects.append(selected)
 	if not projects:
 		return []
 	order_names = {row.intake_order for row in projects if row.intake_order}
