@@ -216,7 +216,7 @@ class TestPortalOrderSource(TestCase):
 		self.assertFalse(quotes[0].has_unpriced_fees)
 
 	def test_customer_item_payload_cannot_replace_validated_quote_details(self):
-		from ngs_hub.api import portal
+		from ngs_hub.api import portal, purchase_authorization
 
 		order = frappe.get_doc({"doctype": "NGS Order", "name": "TEST-ORDER", "status": "Submitted"})
 		captured = []
@@ -228,7 +228,8 @@ class TestPortalOrderSource(TestCase):
 		with (
 			patch.object(portal, "get_current_customer", return_value="CUSTOMER"),
 			patch.object(portal, "validate_customer_quote", return_value="QUOTE-45X"),
-			patch.object(portal, "validate_order_documents"),
+			patch.object(frappe.db, "get_value", return_value=frappe._dict(customer="CUSTOMER", order=None)),
+			patch.object(purchase_authorization, "checked_private_file", return_value=None),
 			patch.object(portal, "notify_order_created"),
 			patch.object(frappe, "get_doc", side_effect=capture),
 			patch.object(NGSOrder, "insert") as insert,
@@ -236,7 +237,7 @@ class TestPortalOrderSource(TestCase):
 			portal.create_order(
 				{
 					"quote": "QUOTE-45X",
-					"no_po": 1,
+					"purchase_authorization": "AUTH-TEST",
 					"sample_registration_form": "/private/files/test.xlsx",
 					"items": [
 						{"project_type": "WGS", "service": "WGS_30X", "read_depth": "30x", "unit_price": 1}

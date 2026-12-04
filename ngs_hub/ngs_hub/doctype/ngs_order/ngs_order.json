@@ -14,6 +14,8 @@
   "project",
   "po_section",
   "po_number",
+  "purchase_authorization",
+  "po_commitment",
   "no_po_available",
   "po_file",
   "sample_registration_form",
@@ -91,6 +93,22 @@
    "fieldname": "po_number",
    "fieldtype": "Data",
    "label": "PO Number"
+  },
+  {
+   "fieldname": "purchase_authorization",
+   "fieldtype": "Link",
+   "label": "Purchase Authorization",
+   "options": "NGS Purchase Authorization",
+   "no_copy": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "po_commitment",
+   "fieldtype": "Currency",
+   "label": "PO Commitment",
+   "read_only": 1,
+   "no_copy": 1,
+   "precision": "2"
   },
   {
    "fieldname": "no_po_available",

@@ -1,0 +1,173 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Purchase Authorization",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "autoname": "NPA-.########",
+ "naming_rule": "Expression",
+ "track_changes": 1,
+ "field_order": [
+  "kind",
+  "status",
+  "customer",
+  "issuer",
+  "po_number",
+  "quote",
+  "source_file",
+  "source_email",
+  "source_key",
+  "identity_key",
+  "revision",
+  "valid_from",
+  "valid_until",
+  "currency",
+  "ceiling",
+  "per_order_limit",
+  "used_amount",
+  "authorized_services",
+  "review_notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "PO Type",
+   "options": "Standard\nBlanket",
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nActive\nRevoked",
+   "default": "Pending",
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Authorized Customer / Lab",
+   "options": "NGS Customer"
+  },
+  {
+   "fieldname": "issuer",
+   "fieldtype": "Data",
+   "label": "Verified Issuer ID"
+  },
+  {
+   "fieldname": "po_number",
+   "fieldtype": "Data",
+   "label": "PO Number",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "quote",
+   "fieldtype": "Link",
+   "label": "Authorized Quote",
+   "options": "NGS Quote"
+  },
+  {
+   "fieldname": "source_file",
+   "fieldtype": "Link",
+   "label": "PO Original",
+   "options": "File",
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_email",
+   "fieldtype": "Link",
+   "label": "Procurement Email",
+   "options": "Communication",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_key",
+   "fieldtype": "Data",
+   "label": "Intake Key",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "identity_key",
+   "fieldtype": "Data",
+   "label": "Issuer and PO Key",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "revision",
+   "fieldtype": "Data",
+   "label": "PO Revision"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "Valid From"
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "Valid Until"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "default": "USD"
+  },
+  {
+   "fieldname": "ceiling",
+   "fieldtype": "Currency",
+   "label": "Authorized Amount",
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "per_order_limit",
+   "fieldtype": "Currency",
+   "label": "Per-order Limit",
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "used_amount",
+   "fieldtype": "Currency",
+   "label": "Committed Amount",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "authorized_services",
+   "fieldtype": "Small Text",
+   "label": "Authorized Service Codes (one per line)"
+  },
+  {
+   "fieldname": "review_notes",
+   "fieldtype": "Small Text",
+   "label": "Authorization Evidence"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "select": 1,
+   "report": 1
+  },
+  {
+   "role": "NGS Internal Staff",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "select": 1,
+   "report": 1
+  }
+ ]
+}

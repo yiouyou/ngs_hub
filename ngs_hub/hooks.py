@@ -15,6 +15,10 @@ extend_doctype_class = {
 	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin"],
 }
 
+doc_events = {
+	"File": {"after_insert": "ngs_hub.api.purchase_authorization.queue_purchase_attachment"},
+}
+
 fixtures = [
 	# 权限与用户配置
 	{"dt": "Role", "filters": [["name", "in", ["NGS Internal Staff", "NGS External Customer"]]]},

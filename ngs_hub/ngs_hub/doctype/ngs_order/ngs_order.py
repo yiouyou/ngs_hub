@@ -16,6 +16,7 @@ from ngs_hub.api.order_adjustments import (
 	record_nonsequencing_pricing,
 	validate_controlled_changes,
 )
+from ngs_hub.api.purchase_authorization import release, reserve
 from ngs_hub.api.sequencing_pricing import (
 	SMALL_FRAGMENT_DNA,
 	apply_document_sequencing,
@@ -59,8 +60,6 @@ class NGSOrder(Document):
 		previous_items = {row.name: row for row in previous.items} if previous else {}
 		if not self.customer:
 			frappe.throw(_("Customer is required to generate Order"))
-		if not self.no_po_available and not (self.po_number or self.po_file):
-			frappe.throw(_("Provide either a PO number or a PO file before placing an order."))
 		if not self.sample_registration_form:
 			frappe.throw(_("Upload the sample registration form before placing an order."))
 		for item in self.items:
@@ -117,6 +116,14 @@ class NGSOrder(Document):
 		from ngs_hub.api.invoicing import assert_order_invoice_unchanged
 
 		assert_order_invoice_unchanged(self)
+		reserve(self, previous)
+
+	def before_cancel(self):
+		release(self, frappe.get_doc(self.doctype, self.name, for_update=True))
+
+	def on_trash(self):
+		if self.get("purchase_authorization") and self.get("po_commitment"):
+			frappe.throw(_("Cancel this order before deleting it to release its PO commitment."))
 
 	def after_insert(self):
 		self.attach_uploaded_files()
@@ -164,11 +171,26 @@ class NGSOrder(Document):
 			})
 
 	def attach_uploaded_files(self):
+		email_sample = self.flags.pop("sample_registration_source_id", None)
+		if email_sample:
+			file = frappe.get_doc("File", email_sample)
+			frappe.get_doc({
+				"doctype": "File", "file_name": file.file_name, "file_url": file.file_url, "is_private": 1,
+				"attached_to_doctype": self.doctype, "attached_to_name": self.name,
+				"attached_to_field": "sample_registration_form",
+			}).insert(ignore_permissions=True)
 		for fieldname in ("po_file", "sample_registration_form"):
 			file_url = self.get(fieldname)
 			if not file_url:
 				continue
-			file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
+			file_name = self.flags.get("sample_registration_file_id") if fieldname == "sample_registration_form" else None
+			if not file_name:
+				file_name = frappe.db.get_value("File", {
+					"file_url": file_url, "attached_to_doctype": self.doctype,
+					"attached_to_name": self.name, "attached_to_field": fieldname,
+				}, "name")
+			if not file_name and not self.get("purchase_authorization"):
+				file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
 			if not file_name:
 				continue
 			file_doc = frappe.get_doc("File", file_name)

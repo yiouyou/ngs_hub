@@ -48,7 +48,7 @@
   <section class="ngs-panel" id="panel-order" role="tabpanel" aria-labelledby="tab-order" hidden>
     <div class="ngs-panel-head">
       <h2>Place an order</h2>
-      <p>Select a quote and upload the sample registration form. Provide PO details unless a PO is not available at submission.</p>
+      <p>Select a quote and an approved PO, or submit a new PO for verification.</p>
     </div>
     <form id="ngs-order-form" class="ngs-form">
       <div class="ngs-order-grid">
@@ -63,19 +63,21 @@
         </label>
         <div class="ngs-po-row">
           <div class="ngs-po-primary">
-            <label class="ngs-check ngs-order-mode">
-              <input name="po_available" type="checkbox" value="1">
-              <span>PO available</span>
-            </label>
-            <label class="ngs-po-field ngs-po-number" hidden>PO number
-              <input name="po_number">
+            <label>Purchase authorization
+              <select name="purchase_authorization"><option value="">Upload a new PO</option></select>
             </label>
           </div>
-          <label class="ngs-po-field ngs-po-file" hidden>PO file
-            <input name="po_file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt">
+          <label class="ngs-po-field ngs-po-file">PO file
+            <input name="po_file" type="file" accept=".pdf,.xml,.cxml">
+          </label>
+          <label class="ngs-po-kind">PO type
+            <select name="purchase_document_kind">
+              <option value="Standard">Standard PO</option>
+              <option value="Blanket">Blanket PO</option>
+            </select>
           </label>
         </div>
-        <p class="ngs-order-note" id="ngs-po-note">If a PO is available, provide either a PO number or a PO file.</p>
+        <p class="ngs-order-note" id="ngs-po-note">New POs must be verified before an order is created.</p>
       </div>
       <label>Order notes
         <textarea name="notes" rows="4"></textarea>
@@ -1270,9 +1272,14 @@ frappe.ready(() => {
     if (focus) button.focus();
   }
 
+  let purchaseAuthorizations = [];
+
   async function load() {
     const response = await frappe.call('ngs_hub.api.portal.get_portal_context');
     render(response.message || {});
+    const authorizations = await frappe.call('ngs_hub.api.portal.get_purchase_authorizations');
+    purchaseAuthorizations = authorizations.message || [];
+    refreshPurchaseChoices(document.getElementById('ngs-order-form'));
     if (shouldApplyInitialDeepLink) {
       shouldApplyInitialDeepLink = false;
       applyPortalDeepLink();
@@ -1297,9 +1304,9 @@ frappe.ready(() => {
     activatePanel(orderTab);
     const orderForm = document.getElementById('ngs-order-form');
     const quoteSelect = document.querySelector('#ngs-order-form select[name="quote"]');
-    orderForm.elements.po_available.checked = false;
+    orderForm.elements.purchase_authorization.value = '';
     quoteSelect.value = quoteName;
-    syncOrderMode(orderForm);
+    refreshPurchaseChoices(orderForm);
     quoteSelect.focus();
     orderForm.scrollIntoView({ block: 'start', behavior: 'smooth' });
     setAccountMessage(`Quote ${quoteName} selected for order.`);
@@ -1364,12 +1371,12 @@ frappe.ready(() => {
     openRecordByName('ngs-quotes', quoteName);
   }
 
-  async function uploadFile(file) {
+  async function uploadFile(file, method = 'upload_file') {
     if (!file) return null;
     const form = new FormData();
     form.append('file', file, file.name);
     form.append('is_private', '1');
-    const response = await fetch('/api/method/upload_file', {
+    const response = await fetch(`/api/method/${method}`, {
       method: 'POST',
       headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token },
       body: form,
@@ -1381,40 +1388,43 @@ frappe.ready(() => {
     return data.message.file_url;
   }
 
-  function hasPoAvailable(form) {
-    return form.elements.po_available.checked;
+  function refreshPurchaseChoices(form) {
+    const control = form.elements.purchase_authorization;
+    const previous = control.value;
+    control.replaceChildren(new Option('Upload a new PO', ''));
+    for (const po of purchaseAuthorizations) {
+      if (po.kind === 'Blanket' || po.quote === form.elements.quote.value) {
+        const scope = po.kind === 'Blanket' ? ` · ${po.services.join(', ')}` : '';
+        control.add(new Option(`${po.kind} · ${po.po_number} · $${po.available} · through ${po.valid_until}${scope}`, po.name));
+      }
+    }
+    if (Array.from(control.options).some((option) => option.value === previous)) control.value = previous;
+    syncOrderMode(form);
   }
 
   function syncOrderMode(form) {
-    const poAvailable = hasPoAvailable(form);
-    form.querySelectorAll('.ngs-po-field').forEach((field) => {
-      field.hidden = !poAvailable;
-    });
-    form.elements.po_number.disabled = !poAvailable;
-    form.elements.po_file.disabled = !poAvailable;
-    if (!poAvailable) {
-      form.elements.po_number.value = '';
-      form.elements.po_file.value = '';
-    }
-    const note = document.getElementById('ngs-po-note');
-    note.textContent = poAvailable
-      ? 'Provide either a PO number or a PO file.'
-      : 'No PO will be submitted with this order. Athenomics may request PO details later.';
+    const selected = Boolean(form.elements.purchase_authorization.value);
+    form.querySelector('.ngs-po-file').hidden = selected;
+    form.querySelector('.ngs-po-kind').hidden = selected;
+    form.elements.purchase_document_kind.disabled = selected;
+    form.elements.po_file.disabled = selected;
+    form.elements.po_file.required = !selected;
+    form.elements.sample_registration_form.required = selected;
+    if (selected) form.elements.po_file.value = '';
+    form.querySelector('button[type="submit"]').textContent = selected ? 'Create order' : 'Submit PO';
     updateOrderValidity(form);
   }
 
   function updateOrderValidity(form) {
-    const poAvailable = hasPoAvailable(form);
+    const selected = Boolean(form.elements.purchase_authorization.value);
     const quote = form.elements.quote.value;
-    const poNumber = form.elements.po_number.value.trim();
     const poFile = form.elements.po_file.files[0];
     const sampleForm = form.elements.sample_registration_form.files[0];
     const quoteMessage = quote ? '' : 'Select a quote.';
-    const poMessage = !poAvailable || poNumber || poFile ? '' : 'Provide either a PO number or a PO file.';
+    const poMessage = selected || poFile ? '' : 'Upload the original PO.';
     form.elements.quote.setCustomValidity(quoteMessage);
-    form.elements.po_number.setCustomValidity(poMessage);
     form.elements.po_file.setCustomValidity(poMessage);
-    form.elements.sample_registration_form.setCustomValidity(sampleForm ? '' : 'Upload the sample registration form.');
+    form.elements.sample_registration_form.setCustomValidity(!selected || sampleForm ? '' : 'Upload the sample registration form.');
   }
 
   function validateOrderForm(form) {
@@ -1506,11 +1516,19 @@ frappe.ready(() => {
     setSubmitting(form, true, 'Creating order...');
     try {
       const data = Object.fromEntries(new FormData(form).entries());
-      data.no_po = hasPoAvailable(form) ? 0 : 1;
-      delete data.po_available;
-      data.po_file = await uploadFile(form.elements.po_file.files[0]);
-      data.sample_registration_form = await uploadFile(form.elements.sample_registration_form.files[0]);
+      const poFile = form.elements.po_file.files[0];
+      const poUploadMethod = poFile && /\.(xml|cxml)$/i.test(poFile.name)
+        ? 'ngs_hub.api.portal.upload_purchase_xml' : 'upload_file';
+      data.po_file = data.purchase_authorization ? null : await uploadFile(poFile, poUploadMethod);
+      data.sample_registration_form = data.purchase_authorization
+        ? await uploadFile(form.elements.sample_registration_form.files[0]) : null;
       const response = await frappe.call('ngs_hub.api.portal.create_order', { payload: JSON.stringify(data) });
+      if (response.message?.status === 'PO pending verification') {
+        form.elements.po_file.value = '';
+        syncOrderMode(form);
+        setAccountMessage('PO received for verification. No order has been created.');
+        return;
+      }
       form.reset();
       syncOrderMode(form);
       await load();
@@ -1522,9 +1540,8 @@ frappe.ready(() => {
   });
 
   const orderForm = document.getElementById('ngs-order-form');
-  orderForm.elements.quote.addEventListener('change', () => syncOrderMode(orderForm));
-  orderForm.elements.po_available.addEventListener('change', () => syncOrderMode(orderForm));
-  orderForm.elements.po_number.addEventListener('input', () => updateOrderValidity(orderForm));
+  orderForm.elements.quote.addEventListener('change', () => refreshPurchaseChoices(orderForm));
+  orderForm.elements.purchase_authorization.addEventListener('change', () => syncOrderMode(orderForm));
   orderForm.elements.po_file.addEventListener('change', () => updateOrderValidity(orderForm));
   orderForm.elements.sample_registration_form.addEventListener('change', () => updateOrderValidity(orderForm));
   syncOrderMode(orderForm);
