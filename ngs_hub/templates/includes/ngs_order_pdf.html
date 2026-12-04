@@ -255,6 +255,12 @@
         </tr>
         {% endfor %}
         {% endfor %}
+        {% if customer_discount_amount %}
+        <tr>
+          <td colspan="6" class="num">Customer Discount</td>
+          <td class="num">-${{ money(customer_discount_amount) }}</td>
+        </tr>
+        {% endif %}
         <tr class="total-row">
           <td colspan="6" class="num">{% if has_unpriced_fees %}Priced Subtotal{% else %}Order Total{% endif %}</td>
           <td class="num">{% if has_unpriced_fees %}{% if total_amount %}${{ money(total_amount) }} + TBD{% else %}TBD{% endif %}{% else %}${{ money(total_amount) }}{% endif %}</td>

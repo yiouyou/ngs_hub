@@ -1,0 +1,116 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Bank Import",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "allow_rename": 0,
+ "field_order": [
+  "bank_account_key",
+  "file_sha256",
+  "column_mapping",
+  "default_currency",
+  "date_format",
+  "imported_by",
+  "row_count",
+  "inserted_count",
+  "skipped_count",
+  "possible_duplicate_count"
+ ],
+ "fields": [
+  {
+   "fieldname": "bank_account_key",
+   "fieldtype": "Data",
+   "label": "Bank Account Alias",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "file_sha256",
+   "fieldtype": "Data",
+   "label": "File SHA-256",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_mapping",
+   "fieldtype": "Small Text",
+   "label": "Column Mapping",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "default_currency",
+   "fieldtype": "Data",
+   "label": "Default Currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "date_format",
+   "fieldtype": "Data",
+   "label": "Date Format",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "imported_by",
+   "fieldtype": "Link",
+   "label": "Imported By",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "row_count",
+   "fieldtype": "Int",
+   "label": "CSV Row Count",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "inserted_count",
+   "fieldtype": "Int",
+   "label": "Imported Transaction Count",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "skipped_count",
+   "fieldtype": "Int",
+   "label": "Duplicate ID Row Count",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "possible_duplicate_count",
+   "fieldtype": "Int",
+   "label": "Possible Duplicate Count",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "NGS Internal Staff",
+   "read": 1,
+   "select": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "actions": [],
+ "links": [],
+ "states": []
+}

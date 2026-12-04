@@ -1,0 +1,21 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Order Value Event",
+ "module": "NGS Hub",
+ "field_order": ["order", "customer", "event_kind", "event_date", "signed_amount", "shipping_delta", "discount_delta", "net_after", "dimensions"],
+ "fields": [
+  {"fieldname": "order", "fieldtype": "Link", "label": "Order", "options": "NGS Order", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "NGS Customer", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "event_kind", "fieldtype": "Select", "label": "Event", "options": "Confirmed\nAdjusted\nCancelled", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "event_date", "fieldtype": "Date", "label": "Event Date", "read_only": 1, "in_list_view": 1, "search_index": 1},
+  {"fieldname": "signed_amount", "fieldtype": "Currency", "label": "Net Change (USD)", "read_only": 1},
+  {"fieldname": "shipping_delta", "fieldtype": "Currency", "label": "Shipping Change (USD)", "read_only": 1},
+  {"fieldname": "discount_delta", "fieldtype": "Currency", "label": "Discount Change (USD)", "read_only": 1},
+  {"fieldname": "net_after", "fieldtype": "Currency", "label": "Order Net After (USD)", "read_only": 1},
+  {"fieldname": "dimensions", "fieldtype": "Long Text", "label": "Service and Fee Changes", "read_only": 1}
+ ],
+ "permissions": [{"role": "System Manager", "read": 1, "report": 1}, {"role": "NGS Internal Staff", "read": 1, "report": 1}],
+ "engine": "InnoDB",
+ "sort_field": "event_date",
+ "sort_order": "DESC"
+}

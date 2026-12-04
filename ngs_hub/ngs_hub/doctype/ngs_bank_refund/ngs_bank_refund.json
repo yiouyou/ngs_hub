@@ -1,0 +1,23 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Bank Refund",
+ "module": "NGS Hub",
+ "field_order": ["receipt", "debit", "customer", "posting_date", "currency", "amount", "reason", "recorded_by"],
+ "fields": [
+  {"fieldname": "receipt", "fieldtype": "Link", "label": "Original Receipt", "options": "NGS Bank Transaction", "read_only": 1, "search_index": 1, "in_list_view": 1},
+  {"fieldname": "debit", "fieldtype": "Link", "label": "Posted Debit", "options": "NGS Bank Transaction", "read_only": 1, "unique": 1, "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "NGS Customer", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "posting_date", "fieldtype": "Date", "label": "Posted On", "read_only": 1, "search_index": 1},
+  {"fieldname": "currency", "fieldtype": "Link", "label": "Currency", "options": "Currency", "read_only": 1},
+  {"fieldname": "amount", "fieldtype": "Currency", "label": "Refund Amount", "options": "currency", "read_only": 1},
+  {"fieldname": "reason", "fieldtype": "Small Text", "label": "Verification Reason", "read_only": 1},
+  {"fieldname": "recorded_by", "fieldtype": "Link", "label": "Recorded By", "options": "User", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1},
+  {"role": "NGS Internal Staff", "read": 1}
+ ],
+ "engine": "InnoDB",
+ "sort_field": "posting_date",
+ "sort_order": "DESC"
+}

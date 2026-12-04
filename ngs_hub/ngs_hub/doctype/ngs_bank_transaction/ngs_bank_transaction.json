@@ -1,0 +1,238 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Bank Transaction",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "allow_rename": 0,
+ "field_order": [
+  "bank_import",
+  "bank_account_key",
+  "bank_transaction_id",
+  "source_row",
+  "posting_date",
+  "currency",
+  "amount",
+  "payer",
+  "memo",
+  "possible_duplicate",
+  "duplicate_review_status",
+  "duplicate_of",
+  "duplicate_review_reason",
+  "duplicate_reviewed_by",
+  "duplicate_reviewed_at",
+  "verified_customer",
+  "is_prepayment",
+  "scope_po",
+  "scope_project",
+  "scope_invoice",
+  "verification_reason",
+  "verified_by",
+  "verified_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "bank_import",
+   "fieldtype": "Link",
+   "label": "Bank Import",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Bank Import",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "bank_account_key",
+   "fieldtype": "Data",
+   "label": "Bank Account Alias",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "bank_transaction_id",
+   "fieldtype": "Data",
+   "label": "Stable Bank Transaction ID",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "source_row",
+   "fieldtype": "Int",
+   "label": "CSV Record Number",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Signed Bank Amount",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "currency",
+   "precision": "2",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "payer",
+   "fieldtype": "Data",
+   "label": "Payer From Bank",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "memo",
+   "fieldtype": "Small Text",
+   "label": "Bank Memo",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "possible_duplicate",
+   "fieldtype": "Check",
+   "label": "Possible Duplicate",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "duplicate_review_status",
+   "fieldtype": "Select",
+   "label": "Duplicate Review Status",
+   "options": "Not Flagged\nPending Review\nConfirmed Distinct\nDuplicate",
+   "default": "Not Flagged",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "duplicate_of",
+   "fieldtype": "Link",
+   "label": "Duplicate Of",
+   "options": "NGS Bank Transaction",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "duplicate_review_reason",
+   "fieldtype": "Small Text",
+   "label": "Duplicate Review Reason",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "duplicate_reviewed_by",
+   "fieldtype": "Link",
+   "label": "Duplicate Reviewed By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "duplicate_reviewed_at",
+   "fieldtype": "Datetime",
+   "label": "Duplicate Reviewed At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "verified_customer",
+   "fieldtype": "Link",
+   "label": "Verified Customer",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Customer",
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "is_prepayment",
+   "fieldtype": "Check",
+   "label": "Prepayment",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "scope_po",
+   "fieldtype": "Data",
+   "label": "Scope: PO Number",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "scope_project",
+   "fieldtype": "Link",
+   "label": "Scope: Project",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Project"
+  },
+  {
+   "fieldname": "scope_invoice",
+   "fieldtype": "Link",
+   "label": "Scope: Invoice",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Invoice"
+  },
+  {
+   "fieldname": "verification_reason",
+   "fieldtype": "Small Text",
+   "label": "Verification Reason",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "verified_by",
+   "fieldtype": "Link",
+   "label": "Verified By",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "verified_at",
+   "fieldtype": "Datetime",
+   "label": "Verified At",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "NGS Internal Staff",
+   "read": 1,
+   "select": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "actions": [],
+ "links": [],
+ "states": []
+}

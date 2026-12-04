@@ -42,6 +42,7 @@ class TestInvoicing(TestCase):
 		# Clock helpers must not load System Settings through the document mock.
 		self.mock(invoicing, "today", return_value="2026-11-12")
 		self.mock(invoicing, "now_datetime", return_value=datetime(2026, 11, 12, 9, 30))
+		self.mock(invoicing, "_assert_unallocated")
 		temporary = TemporaryDirectory()
 		self.addCleanup(temporary.cleanup)
 		self.private_directory = Path(temporary.name).resolve()
@@ -295,6 +296,8 @@ class TestInvoicing(TestCase):
 				"pdf_url",
 				"download_url",
 				"existing",
+				"invoice_delivery_method",
+				"delivery_succeeded_at",
 			},
 		)
 		call = self.mail.call_args.kwargs
@@ -459,7 +462,8 @@ class TestInvoicing(TestCase):
 		])
 		self.order.sample_registration_form = "/private/files/test-form.xlsx"
 		self.order.set("__islocal", True)
-		self.order.validate()
+		with patch("ngs_hub.ngs_hub.doctype.ngs_order.ngs_order.reserve"):
+			self.order.validate()
 		self.order.set("__islocal", False)
 		self.assertEqual(row.amount, 30)
 		self.assertIsNone(get_recorded_breakdown(row)[-1]["amount"])
@@ -895,6 +899,9 @@ class TestInvoiceEmailQueueGuard(TestCase):
 	def setUp(self):
 		from unittest.mock import Mock
 
+		mute = patch.object(frappe, "are_emails_muted", return_value=False)
+		self.muted = mute.start()
+		self.addCleanup(mute.stop)
 		self.sender = Mock(return_value="delegated")
 		sender = self.sender
 
@@ -997,7 +1004,7 @@ class TestInvoiceEmailQueueGuard(TestCase):
 		self.values.assert_called_with(
 			"NGS Invoice",
 			self.queue.reference_name,
-			["status", "active_order", "order"],
+			["status", "active_order", "order", "invoice_delivery_method"],
 			as_dict=True,
 			for_update=True,
 		)
@@ -1011,6 +1018,17 @@ class TestInvoiceEmailQueueGuard(TestCase):
 			self.queue.send(force_send=True)
 		self.sender.assert_called_once()
 		self.assertEqual(self.values.call_count, 2)
+
+	def test_muted_site_cannot_force_send_and_portal_only_cannot_send(self):
+		self.muted.return_value = True
+		for args, kwargs in (((None, None, True), {}), ((), {"force_send": True})):
+			with self.assertRaises(frappe.ValidationError):
+				self.queue.send(*args, **kwargs)
+		self.muted.return_value = False
+		self.values.return_value.invoice_delivery_method = "Portal"
+		with self.assertRaises(frappe.ValidationError):
+			self.queue.send()
+		self.sender.assert_not_called()
 
 	def test_unrelated_mail_delegates_unchanged_and_missing_invoice_reference_fails_closed(self):
 		self.queue.reference_doctype = "NGS Order"

@@ -1,0 +1,11 @@
+{
+ "doctype": "Report",
+ "name": "NGS Finance Activity",
+ "report_name": "NGS Finance Activity",
+ "module": "NGS Hub",
+ "ref_doctype": "NGS Order Value Event",
+ "report_type": "Script Report",
+ "is_standard": "Yes",
+ "add_total_row": 0,
+ "roles": [{"role": "System Manager"}, {"role": "NGS Internal Staff"}]
+}

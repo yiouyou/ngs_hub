@@ -872,27 +872,23 @@ frappe.ready(() => {
     };
   }
 
-  function orderItemTotal(order) {
-    return (order.items || []).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  }
-
   function orderHasUnpricedFees(order) {
     const quote = linkedQuoteForOrder(order);
     return (quote && quoteHasUnpricedFees(quote)) || (order.items || []).some(itemHasUnpricedFee);
   }
 
   function orderTotalLabel(order) {
-    if (!(order.items || []).length) {
+    if (order.total_amount == null) {
       const quote = linkedQuoteForOrder(order);
       return quote ? quoteTotalLabel(quote) : 'Pricing pending';
     }
-    const total = orderItemTotal(order);
+    const total = Number(order.total_amount);
     if (!orderHasUnpricedFees(order)) return `$${money(total)}`;
     return total > 0 ? `$${money(total)} + TBD` : 'TBD';
   }
 
   function orderTotalCaption(order) {
-    if ((order.items || []).length) return orderHasUnpricedFees(order) ? 'Priced subtotal' : 'Order total';
+    if (order.total_amount != null) return orderHasUnpricedFees(order) ? 'Priced subtotal' : 'Order total';
     return linkedQuoteForOrder(order) ? 'Quoted total' : 'Pricing';
   }
 
@@ -1174,6 +1170,7 @@ frappe.ready(() => {
         <div class="ngs-record-detail">
           <div class="ngs-detail-grid">
             <div class="ngs-detail-field is-total"><span>${escape(orderTotalCaption(order))}</span>${escape(orderTotalLabel(order))}</div>
+            ${Number(order.customer_discount_amount) > 0 ? `<div class="ngs-detail-field"><span>Customer Discount</span>-${escape(`$${money(order.customer_discount_amount)}`)}</div>` : ''}
             <div class="ngs-detail-field"><span>Status</span>${renderStatus(status)}</div>
             <div class="ngs-detail-field"><span>Updated</span>${escape(formatDate(order.modified))}</div>
             <div class="ngs-detail-field"><span>Linked quote</span>${escape(order.quote || 'Not linked')}</div>

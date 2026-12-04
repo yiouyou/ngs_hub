@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, now_datetime
 
+from ngs_hub.api.order_pricing import order_total
 from ngs_hub.api.purchase_authorization import AUTH, check_use, fingerprint, money
 
 PROJECT = "NGS Project"
@@ -84,15 +85,16 @@ def project_class(project_type):
 	return None
 
 
-def _verify_po(order):
-	if order.docstatus == 2 or order.status not in OPEN_ORDERS:
+def _verify_po(order, *, allow_completed=False):
+	if order.docstatus == 2 or (order.status not in OPEN_ORDERS
+			and not (allow_completed and order.status == "Completed")):
 		frappe.throw(_("Only active orders can receive samples."))
 	if not order.purchase_authorization or not order.quote or money(order.po_commitment) <= 0:
 		frappe.throw(_("An active, committed purchase authorization is required."))
 	auth = frappe.db.get_value(AUTH, order.purchase_authorization, "*", as_dict=True, for_update=True)
 	if not auth or auth.po_number != order.po_number:
 		frappe.throw(_("The order does not have a valid purchase authorization."))
-	total = sum(money(row.amount) for row in order.items)
+	total = money(order_total(order))
 	if total != money(order.po_commitment):
 		frappe.throw(_("The order total does not match its committed purchase authorization."))
 	check_use(auth, order.customer, order.quote, order.items, total, previous=order.po_commitment, order_name=order.name)

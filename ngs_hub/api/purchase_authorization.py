@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, today
 
+from ngs_hub.api.order_pricing import customer_discount, order_total
+
 AUTH = "NGS Purchase Authorization"
 ORDER = "NGS Order"
 CENT = Decimal("0.01")
@@ -152,13 +154,13 @@ def reserve(order, previous):
 
 	old_amount = money(previous.get("po_commitment") if previous else 0)
 	items = order.get("items")
-	total = sum((money(item.amount) for item in items), Decimal(0))
+	total = money(order_total(order))
 	if order.status == "Cancelled":
 		release(order, previous)
 		return
 	if previous and previous.status == "Cancelled":
 		frappe.throw(_("A cancelled order cannot be reopened."))
-	if previous and total == old_amount and (
+	if previous and total == old_amount and customer_discount(order) == customer_discount(previous) and (
 		[(item.get("service"), item.get("quantity")) for item in items]
 		== [(item.get("service"), item.get("quantity")) for item in previous.get("items")]
 	):

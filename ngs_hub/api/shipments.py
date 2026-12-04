@@ -40,8 +40,8 @@ def _require_mock():
 		frappe.throw(_("Mock shipments require an enabled, muted local site."), frappe.PermissionError)
 
 
-def _active_order(order):
-	if order.docstatus != 0 or order.status not in OPEN_ORDERS:
+def _active_order(order, *, allow_completed=False):
+	if order.docstatus != 0 or (order.status not in OPEN_ORDERS and not (allow_completed and order.status == "Completed")):
 		frappe.throw(_("Mock shipments require an active draft order."))
 
 
@@ -163,8 +163,8 @@ def create_shipment(order_name, reference, direction, samples=None):
 	_require_mock()
 	require_order_adjuster()
 	order = _staff_order(order_name, for_update=True)
-	_active_order(order)
-	_verify_po(order)
+	_active_order(order, allow_completed=True)
+	_verify_po(order, allow_completed=True)
 	ref = _text(reference, _("Shipment reference"), 100)
 	if direction not in ("Inbound", "Return"):
 		frappe.throw(_("Select a supported shipment direction."))
@@ -194,8 +194,8 @@ def _bool(value):
 @frappe.whitelist(methods=["POST"])
 def confirm_terms(shipment, payer, allow_freight, estimated_cost, reason, allow_return_fee=0):
 	order, row = _for_staff(shipment)
-	_active_order(order)
-	_verify_po(order)
+	_active_order(order, allow_completed=True)
+	_verify_po(order, allow_completed=True)
 	if row.status not in (PENDING, READY):
 		frappe.throw(_("Terms cannot change after issuing a label. Void it first."))
 	freight, return_fee = _bool(allow_freight), _bool(allow_return_fee)
@@ -212,12 +212,12 @@ def confirm_terms(shipment, payer, allow_freight, estimated_cost, reason, allow_
 @frappe.whitelist(methods=["POST"])
 def issue_label(shipment):
 	order, row = _for_staff(shipment)
-	_active_order(order)
+	_active_order(order, allow_completed=True)
 	if row.status in (LABELED, DISPATCHED):
 		return _public_fields(row)
 	if row.status != READY or not row.terms_confirmed:
 		frappe.throw(_("Confirm this shipment's PO terms before issuing a label."))
-	_verify_po(order)
+	_verify_po(order, allow_completed=True)
 	row.db_set({"status": LABELED, "tracking_number": "MOCK-" + row.name[4:20].upper()})
 	return _public_fields(row)
 
@@ -275,8 +275,8 @@ def confirm_dispatch(shipment, actual_cost):
 		if actual != money(row.actual_cost):
 			frappe.throw(_("This shipment was dispatched with a different carrier cost."))
 		return _public_fields(row)
-	_active_order(order)
-	_verify_po(order)
+	_active_order(order, allow_completed=True)
+	_verify_po(order, allow_completed=True)
 	if row.status != LABELED or not row.terms_confirmed:
 		frappe.throw(_("Issue an authorized label before confirming dispatch."))
 	if row.direction == "Return":

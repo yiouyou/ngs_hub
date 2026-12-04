@@ -8,6 +8,8 @@ from html import escape
 import frappe
 from frappe import _
 
+from ngs_hub.api.erpnext_sync import get_order_currency
+from ngs_hub.api.order_pricing import customer_discount, order_total
 from ngs_hub.api.pricing_snapshot import create_pricing_snapshot, get_recorded_breakdown
 from ngs_hub.api.sequencing_pricing import SEQUENCING_READS, decimal_value
 
@@ -104,6 +106,10 @@ def _controlled_value(item, field):
 
 def validate_controlled_changes(order, previous, quote=None):
 	"""An unforgeable, process-local token distinguishes this API from posted doc flags."""
+	discount = _number(order.get("customer_discount_amount") or 0, "customer discount", money=True)
+	old_discount = customer_discount(previous) if previous else Decimal(0)
+	if discount != old_discount and not (previous and is_controlled_adjustment(order)):
+		frappe.throw(_("Use Adjust Order and provide a reason to change the customer discount."), frappe.PermissionError)
 	previous_sales_order = previous.get("erpnext_sales_order") if previous else None
 	if (order.get("erpnext_sales_order") or "") != (previous_sales_order or ""):
 		frappe.throw(_("The ERPNext Sales Order link is managed by synchronization."), frappe.PermissionError)
@@ -142,6 +148,21 @@ def validate_controlled_changes(order, previous, quote=None):
 			!= _number(source.get("override_unit_price"), "quoted manual unit price")
 		):
 			frappe.throw(_("New orders may only inherit manual prices from their quote."), frappe.PermissionError)
+
+
+def validate_customer_discount(order):
+	discount = customer_discount(order)
+	if not discount:
+		return
+	if get_order_currency(order) != "USD":
+		frappe.throw(_("Customer discounts are only supported on USD orders."))
+	if not order.get("purchase_authorization"):
+		frappe.throw(_("A valid purchase authorization is required for a customer discount."))
+	service_total = _total([row for row in order.items if not (_is_fee(row) or row.get("shipment_charge_ref"))])
+	if discount > service_total:
+		frappe.throw(_("Customer discount cannot exceed the service subtotal. Shipping and other fees are not discountable."))
+	if order_total(order) <= 0:
+		frappe.throw(_("The discounted order total must be greater than zero."))
 
 
 def record_nonsequencing_pricing(item, previous=None):
@@ -261,7 +282,7 @@ def allocate_final_total(items, final_total):
 def _audit_state(order):
 	fields = ("name", "quote_item", "project_type", "description", "quantity", "is_processing_fee", "use_price_override",
 		"override_unit_price", "unit_price", "amount", "pricing_details", "shipment_charge_ref")
-	return {"total_amount": float(_total(order.items)), "items": [
+	return {"total_amount": float(order_total(order)), "customer_discount_amount": float(customer_discount(order)), "items": [
 		{field: row.get(field) for field in fields} for row in order.items
 	]}
 
@@ -311,7 +332,8 @@ def apply_shipment_fees(order, shipment, fees):
 
 
 @frappe.whitelist(methods=["POST"])
-def adjust_order(order_name, items=None, final_total=None, processing_fee=None, processing_description=None, reason=None):
+def adjust_order(order_name, items=None, final_total=None, processing_fee=None, processing_description=None, reason=None,
+	customer_discount_amount=None):
 	require_order_adjuster()
 	if not isinstance(order_name, str) or not order_name.strip():
 		frappe.throw(_("A saved order is required."))
@@ -332,13 +354,22 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 			_append_fee(order, FEE_PREFIX + ((processing_description or "").strip() or reason), fee)
 		if not order.items:
 			frappe.throw(_("Retain a service row or add an explicit processing fee."))
-		# Normalize once after row edits so final-total weights use actual, pooled pricing.
-		order.validate()
+		# Price the rows without reserving an intermediate PO amount.
+		order.validate_and_price_items()
+		if customer_discount_amount is not None:
+			order.customer_discount_amount = float(_number(customer_discount_amount, "customer discount", money=True))
 		if final_total is not None:
-			allocate_final_total(order.items, final_total)
-		order.save()
-		if final_total is not None and _total(order.items) != _number(final_total, "final total", money=True):
+			target = _number(final_total, "final total", money=True)
+			if order_total(order) != target:
+				allocate_final_total(order.items, target + customer_discount(order))
+				order.validate_and_price_items()
+		if final_total is not None and order_total(order) != target:
 			frappe.throw(_("Adjusted prices cannot represent the requested final total exactly."))
+		from ngs_hub.api.invoicing import assert_order_invoice_unchanged
+
+		validate_customer_discount(order)
+		assert_order_invoice_unchanged(order)
+		order.save()
 		after = _audit_state(order)
 		_record_adjustment(order, before, after, reason)
 		return {"name": order.name, **after}

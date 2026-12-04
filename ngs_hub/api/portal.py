@@ -3,6 +3,7 @@ import json
 import frappe
 import pdfkit
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, cint, escape_html, flt, formatdate, get_url, getdate, validate_email_address
 from frappe.utils.password import update_password
@@ -10,7 +11,9 @@ from frappe.utils.password import update_password
 from ngs_hub.api.crm_sync import sync_ngs_customer_to_crm
 from ngs_hub.api.customer_profile import normalize_invoice_email_address
 from ngs_hub.api.frappe_crm_sync import sync_ngs_customer_to_frappe_crm
+from ngs_hub.api.order_pricing import customer_discount, order_total
 from ngs_hub.api.pricing_snapshot import get_recorded_breakdown
+from ngs_hub.api.purchase_authorization import money as po_money
 from ngs_hub.api.sequencing_pricing import SMALL_FRAGMENT_DNA, catalog_price
 from ngs_hub.api.user_roles import ensure_ngs_external_customer_user
 from ngs_hub.ngs_hub.doctype.ngs_quote.ngs_quote import (
@@ -481,7 +484,7 @@ def order_pdf_context(order):
 	items = order_pdf_items(order)
 	quote_doc = frappe.get_doc("NGS Quote", order.quote) if order.get("quote") and frappe.db.exists("NGS Quote", order.quote) else None
 	has_unpriced_fees = bool(quote_doc and quote_doc.get("missing_info")) or any(item.get("has_unpriced_fee") for item in items)
-	total_amount = sum(flt(item.get("amount")) for item in items)
+	total_amount = order_total(order)
 	return {
 		"order": order,
 		"quote": quote_doc,
@@ -491,6 +494,7 @@ def order_pdf_context(order):
 		"created_date": formatdate(created, "mm.dd.yyyy"),
 		"money": money,
 		"total_amount": total_amount,
+		"customer_discount_amount": customer_discount(order),
 		"has_unpriced_fees": has_unpriced_fees,
 		"requires_manual_pricing": requires_manual_pricing,
 		"item_has_unpriced_fee": item_has_unpriced_fee,
@@ -616,6 +620,10 @@ def attach_order_items(orders):
 	if not orders:
 		return orders
 	order_names = [order.name for order in orders]
+	line = frappe.qb.DocType("NGS Order Item")
+	amounts = (frappe.qb.from_(line).select(line.parent, Sum(line.amount).as_("gross"))
+		.where(line.parent.isin(order_names)).groupby(line.parent).run(as_dict=True))
+	gross_by_order = {row.parent: row.gross for row in amounts}
 	items = frappe.get_all(
 		"NGS Order Item",
 		filters={"parent": ["in", order_names]},
@@ -666,6 +674,8 @@ def attach_order_items(orders):
 
 	for order in orders:
 		order["items"] = items_by_order.get(order.name, [])
+		if order.name in gross_by_order:
+			order["total_amount"] = float(po_money(gross_by_order[order.name]) - customer_discount(order))
 		quote_summary = quote_summary_by_name.get(order.get("quote"))
 		if quote_summary:
 			order["quote_status"] = quote_summary.status
@@ -758,6 +768,7 @@ def get_portal_context(project=None):
 				"po_file",
 				"sample_registration_form",
 				"erpnext_sales_order",
+				"customer_discount_amount",
 				"notes",
 				"modified",
 			],

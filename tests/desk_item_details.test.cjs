@@ -66,8 +66,20 @@ function data_rows(html) {
 }
 
 function total(html) {
-  return html.match(/<tfoot>[\s\S]*?<td[^>]*>([\s\S]*?)<\/td>[\s\S]*?<\/tfoot>/)[1];
+  const footer = html.match(/<tfoot>([\s\S]*?)<\/tfoot>/)[1];
+  return [...footer.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].at(-1)[1];
 }
+
+test('fixed customer discount has its own row and leaves order line prices gross', () => {
+  const renderer = harness();
+  const order = document('NGS Order', item({amount: 20}), {customer_discount_amount: 5});
+  const html = renderer.build_html(order);
+  assert.match(html, /Customer Discount<\/th><td[^>]*>-\$5\.00/);
+  assert.equal(data_rows(html)[0][7], '$20.00');
+  assert.equal(total(html), '$15.00');
+  assert.doesNotMatch(renderer.build_html({...order, customer_discount_amount: 0}), /Customer Discount/);
+  assert.equal(total(renderer.build_html({...order, doctype: 'NGS Quote'})), '$20.00');
+});
 
 for (const doctype of ['NGS Quote', 'NGS Order']) {
   test(`${doctype}: saved WGS 45x is the title and coverage, never the WGS_30X catalog depth`, () => {

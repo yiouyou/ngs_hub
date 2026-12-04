@@ -14,16 +14,26 @@ extend_doctype_class = {
 	"Email Queue": [
 		"ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin",
 		"ngs_hub.api.qc_notifications.QCEmailQueueGuardMixin",
+		"ngs_hub.api.finance_notices.FinanceEmailQueueGuardMixin",
 	],
 	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin"],
 }
 
 doc_events = {
 	"File": {"after_insert": "ngs_hub.api.purchase_authorization.queue_purchase_attachment"},
+	"Sales Order": {"before_validate": "ngs_hub.api.erpnext_sync.restore_ngs_sales_order_discount"},
+	"NGS Order": {
+		"on_update": "ngs_hub.api.order_value_events.record_order_value",
+		"on_cancel": "ngs_hub.api.order_value_events.record_order_value",
+	},
 }
 
 scheduler_events = {
-	"cron": {"*/5 * * * *": ["ngs_hub.api.qc_notifications.queue_pending_notices"]},
+	"cron": {"*/5 * * * *": [
+		"ngs_hub.api.qc_notifications.queue_pending_notices",
+		"ngs_hub.api.prepayments.apply_verified_prepayments",
+		"ngs_hub.api.finance_notices.queue_finance_notices",
+	]},
 }
 
 fixtures = [

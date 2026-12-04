@@ -332,7 +332,11 @@
     }).join('');
     // Sum recorded amounts only; never multiply quantity or reuse a linked quote total.
     const known = items.filter((item) => !requires_manual(doc, item) && number(item.amount) !== null);
-    const total = known.length || !items.length ? known.reduce((sum, item) => sum + number(item.amount), 0) : null;
+    const gross = known.length || !items.length ? known.reduce((sum, item) => sum + number(item.amount), 0) : null;
+    const discount = doc.doctype === 'NGS Order' ? Math.max(0, number(doc.customer_discount_amount) || 0) : 0;
+    const total = gross === null ? null : gross - discount;
+    const discount_row = discount ? '<tr><th scope="row" colspan="7" class="text-right">Customer Discount</th>' +
+      `<td class="text-right text-nowrap">${money(-discount)}</td></tr>` : '';
     const partial = pricing_pending || known.length !== items.length ||
       items.some((item) => pricing(item).components.some((component) => component.display === 'TBD'));
     return warning + '<div class="table-responsive" role="region" aria-label="Item details" tabindex="0">' +
@@ -340,7 +344,7 @@
       ['#', 'Product', 'Sample / Species', 'Quantity', 'Coverage / Reads', 'Analysis', 'Unit Price', 'Amount']
         .map((label) => `<th scope="col">${label}</th>`).join('') +
       '</tr></thead><tbody>' + (rows || '<tr><td colspan="8" class="text-muted">No items</td></tr>') +
-      '</tbody><tfoot><tr><th scope="row" colspan="7" class="text-right">' +
+      '</tbody><tfoot>' + discount_row + '<tr><th scope="row" colspan="7" class="text-right">' +
       (partial ? 'Priced Subtotal' : 'Total') + '</th>' +
       `<td class="text-right text-nowrap">${money(total)}</td></tr></tfoot></table></div>`;
   }

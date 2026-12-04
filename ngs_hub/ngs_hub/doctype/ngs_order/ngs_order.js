@@ -149,14 +149,15 @@ function mock_shipment_label_url(value) {
 
 function show_mock_shipments(frm, order_name, {shipments = [], returnable_samples = []}, selected) {
 	const can_edit = frm.doc.docstatus === 0 &&
-		["Submitted", "In Review", "Accepted", "In Progress"].includes(frm.doc.status) &&
+		["Submitted", "In Review", "Accepted", "In Progress", "Completed"].includes(frm.doc.status) &&
 		frm.doc.purchase_authorization && frm.doc.quote && Number(frm.doc.po_commitment) > 0;
+	const can_create = can_edit && frm.doc.status !== "Completed";
 	const dialog = new frappe.ui.Dialog({
 		title: __("Mock Shipments"),
 		animate: false,
 		fields: [{fieldname: "shipments", fieldtype: "HTML"}],
-		secondary_action_label: can_edit ? __("New Shipment") : undefined,
-		secondary_action: can_edit ? () => {
+		secondary_action_label: can_create ? __("New Shipment") : undefined,
+		secondary_action: can_create ? () => {
 			dialog.hide();
 			show_mock_shipment_create(frm, order_name, returnable_samples);
 		} : undefined,
@@ -384,20 +385,31 @@ function add_order_billing_buttons(frm) {
 	if (frm.doc.docstatus === 0 && frm.doc.status !== "Cancelled") {
 		frm.add_custom_button(__("Adjust Order"), () => show_order_adjustment(frm), __("Actions"));
 	}
-	if (frm.doc.docstatus !== 2 && frm.doc.status !== "Cancelled") {
-		frm.add_custom_button(__("Generate Invoice"), async () => {
+	const po_order = Boolean(frm.doc.purchase_authorization);
+	const can_finish = !po_order || ["Submitted", "In Review", "Accepted", "In Progress", "Completed"].includes(frm.doc.status);
+	if (frm.doc.docstatus !== 2 && frm.doc.status !== "Cancelled" && can_finish) {
+		const action = !po_order ? __("Generate Invoice") : frm.doc.status === "Completed"
+			? __("Finalize Invoice") : __("Complete Order");
+		frm.add_custom_button(action, async () => {
 			if (!saved_order_required(frm) || frm.__ngs_invoice_busy) return;
 			frm.__ngs_invoice_busy = true;
 			try {
 				const response = await frappe.call({
-					method: "ngs_hub.api.invoicing.generate_invoice",
+					method: po_order ? "ngs_hub.api.invoicing.complete_order" : "ngs_hub.api.invoicing.generate_invoice",
 					type: "POST", args: { order_name: frm.doc.name }, freeze: true,
-					freeze_message: __("Generating invoice..."),
+					freeze_message: __("Finalizing order billing..."),
 				});
+				if (response.message?.completion_status === "Pending Freight") {
+					frappe.msgprint(__("Order completed. Resolve {0} outstanding shipment(s) before invoicing.", [
+						response.message.pending_shipments.length,
+					]));
+					await frm.reload_doc();
+					return;
+				}
 				if (response.message?.name) {
 					frappe.show_alert({ message: response.message.existing
-						? __("Existing invoice opened. No duplicate email queued.")
-						: __("Invoice generated. Email queued."), indicator: "green" });
+						? __("Existing invoice opened.")
+						: __("Invoice generated."), indicator: "green" });
 					frappe.set_route("Form", "NGS Invoice", response.message.name);
 				}
 			} finally {
@@ -441,8 +453,10 @@ function show_order_adjustment(frm) {
 				] },
 			{ fieldname: "processing_fee", fieldtype: "Currency", label: __("Sample Processing Fee"), default: 0 },
 			{ fieldname: "processing_description", fieldtype: "Small Text", label: __("Processing Description") },
+			{ fieldname: "customer_discount_amount", fieldtype: "Currency", label: __("Customer Discount (USD)"),
+				options: "USD", precision: 2, default: frm.doc.customer_discount_amount || 0 },
 			{ fieldname: "set_final_total", fieldtype: "Check", label: __("Set Final Total") },
-			{ fieldname: "final_total", fieldtype: "Currency", label: __("Final Total"),
+			{ fieldname: "final_total", fieldtype: "Currency", label: __("Final Total (After Discount)"),
 				depends_on: "eval:doc.set_final_total", mandatory_depends_on: "eval:doc.set_final_total" },
 			{ fieldname: "reason", fieldtype: "Small Text", label: __("Adjustment Reason"), reqd: 1 },
 		],
@@ -461,6 +475,9 @@ function show_order_adjustment(frm) {
 					processing_description: values.processing_description || "",
 				};
 				if (values.set_final_total) args.final_total = values.final_total;
+				if (Number(values.customer_discount_amount || 0) !== Number(frm.doc.customer_discount_amount || 0)) {
+					args.customer_discount_amount = values.customer_discount_amount || 0;
+				}
 				await frappe.call({ method: "ngs_hub.api.order_adjustments.adjust_order", type: "POST",
 					args, freeze: true, freeze_message: __("Updating order...") });
 				dialog.hide();

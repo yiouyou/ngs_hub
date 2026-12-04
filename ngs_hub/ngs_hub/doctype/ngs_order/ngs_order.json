@@ -8,6 +8,8 @@
   "customer",
   "quote",
   "status",
+  "work_completed_at",
+  "work_completed_by",
   "project_summary",
   "sequencing_pricing_version",
   "sequencing_pricing_rates",
@@ -22,6 +24,7 @@
   "items_section",
   "item_details",
   "items",
+  "customer_discount_amount",
   "integration_section",
   "erpnext_sales_order",
   "frappe_crm_deal",
@@ -30,6 +33,17 @@
   "amended_from"
  ],
  "fields": [
+  {
+   "fieldname": "customer_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Customer Discount (USD)",
+   "options": "USD",
+   "precision": "2",
+   "default": "0",
+   "non_negative": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "sequencing_pricing_rates",
    "fieldtype": "Long Text",
@@ -70,6 +84,23 @@
    "options": "\nDraft\nSubmitted\nIn Review\nAccepted\nIn Progress\nCompleted\nCancelled",
    "default": "Draft",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "work_completed_at",
+   "fieldtype": "Datetime",
+   "label": "Work Completed At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "work_completed_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Work Completed By",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "project_summary",

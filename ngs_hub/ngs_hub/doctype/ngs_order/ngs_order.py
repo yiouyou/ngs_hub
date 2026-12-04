@@ -15,6 +15,7 @@ from ngs_hub.api.order_adjustments import (
 	is_controlled_adjustment,
 	record_nonsequencing_pricing,
 	validate_controlled_changes,
+	validate_customer_discount,
 )
 from ngs_hub.api.purchase_authorization import release, reserve
 from ngs_hub.api.sequencing_pricing import (
@@ -36,6 +37,14 @@ class NGSOrder(Document):
 		self.name = self.order_id
 
 	def validate(self):
+		self.validate_and_price_items()
+		validate_customer_discount(self)
+		from ngs_hub.api.invoicing import assert_order_invoice_unchanged
+
+		assert_order_invoice_unchanged(self)
+		reserve(self, self.get_doc_before_save())
+
+	def validate_and_price_items(self):
 		previous = None
 		quote = None
 		if self.is_new():
@@ -113,10 +122,6 @@ class NGSOrder(Document):
 			except (ValueError, ArithmeticError) as error:
 				frappe.throw(_("Invalid whole-order sequencing pricing: {0}").format(str(error)))
 		self.project_summary = build_project_summary(self.items)
-		from ngs_hub.api.invoicing import assert_order_invoice_unchanged
-
-		assert_order_invoice_unchanged(self)
-		reserve(self, previous)
 
 	def before_cancel(self):
 		release(self, frappe.get_doc(self.doctype, self.name, for_update=True))

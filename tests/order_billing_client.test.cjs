@@ -66,6 +66,19 @@ test('failed invoice generation releases the client guard for a deliberate retry
   assert.equal(env.frm.__ngs_invoice_busy, false); assert.equal(env.routes.length, 0);
 });
 
+test('PO-backed completion reloads a pending freight order without opening an invoice', async () => {
+  const env = setup(['NGS Internal Staff'], {status: 'In Progress', purchase_authorization: 'PO-TEST'});
+  assert(!env.button('Generate Invoice'));
+  const pending = env.button('Complete Order').click();
+  assert.equal(env.calls[0].method, 'ngs_hub.api.invoicing.complete_order');
+  env.succeed({completion_status: 'Pending Freight', pending_shipments: ['SHP-TEST']});
+  await pending;
+  assert.equal(env.routes.length, 0);
+  assert.equal(env.frm.reloaded, true);
+  const completed = setup(['NGS Internal Staff'], {status: 'Completed', purchase_authorization: 'PO-TEST'});
+  assert(completed.button('Finalize Invoice'));
+});
+
 test('adjustment dialog preserves source identities and submits explicit zero/manual/remove choices', async () => {
   const env = setup(); env.button('Adjust Order').click(); const dialog = env.dialogs[0];
   const table = dialog.fields.find(field => field.fieldname === 'items');
@@ -92,4 +105,27 @@ test('final total is absent unless explicitly selected; failed adjustment keeps 
   assert(!Object.hasOwn(env.calls[0].args, 'final_total'));
   env.fail(new Error('Void invoice first')); await assert.rejects(pending, /Void invoice first/);
   assert.equal(dialog.disabled, false); assert(!dialog.hidden && !env.frm.reloaded);
+});
+
+test('the staff adjustment sends a fixed discount separately from the after-discount target', async () => {
+  const env = setup(['NGS Internal Staff'], {customer_discount_amount: 50});
+  env.button('Adjust Order').click();
+  const dialog = env.dialogs[0];
+  assert.equal(dialog.fields.find(field => field.fieldname === 'customer_discount_amount').default, 50);
+  assert.match(dialog.fields.find(field => field.fieldname === 'final_total').label, /After Discount/);
+
+  const keep = dialog.primary_action({reason: 'Keep', customer_discount_amount: 50});
+  assert(!Object.hasOwn(env.calls[0].args, 'customer_discount_amount'));
+  env.succeed({}); await keep;
+
+  const cancelDiscount = dialog.primary_action({reason: 'Remove', customer_discount_amount: 0});
+  assert.equal(env.calls[1].args.customer_discount_amount, 0);
+  env.succeed({}); await cancelDiscount;
+
+  const replace = dialog.primary_action({
+    reason: 'Adjust', customer_discount_amount: 25, set_final_total: 1, final_total: 491,
+  });
+  assert.equal(env.calls[2].args.customer_discount_amount, 25);
+  assert.equal(env.calls[2].args.final_total, 491);
+  env.succeed({}); await replace;
 });

@@ -61,7 +61,13 @@
   </tr></table>
   <table class="amount-summary">
     <tr><th>{% if invoice.po_number %}PO{% else %}Order Reference{% endif %}</th><th class="number">Amount ({{ invoice.currency | e }})</th></tr>
+    {% if invoice.customer_discount_amount %}
+    <tr><td>{{ (invoice.po_number or invoice.order) | e }} (before discount)</td><td class="number">{{ "{:,.2f}".format((invoice.total_amount | float) + (invoice.customer_discount_amount | float)) }}</td></tr>
+    <tr><td>Customer Discount</td><td class="number">-{{ "{:,.2f}".format(invoice.customer_discount_amount | float) }}</td></tr>
+    <tr><td>Total</td><td class="number">{{ "{:,.2f}".format(invoice.total_amount | float) }}</td></tr>
+    {% else %}
     <tr><td>{{ (invoice.po_number or invoice.order) | e }}</td><td class="number">{{ "{:,.2f}".format(invoice.total_amount | float) }}</td></tr>
+    {% endif %}
   </table>
   <div class="bank">
     <h2>Account Information:</h2>

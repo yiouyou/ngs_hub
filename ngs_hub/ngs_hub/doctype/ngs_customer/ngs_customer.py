@@ -24,6 +24,16 @@ CUSTOMER_PROFILE_FIELDS = (
 class NGSCustomer(Document):
 	def validate(self):
 		self.invoice_email_address = normalize_invoice_email_address(self.get("invoice_email_address"))
+		from ngs_hub.api.invoice_delivery import snapshot_config
+
+		snapshot_config(self, require_email=False)
+		if account_owner := self.get("account_owner"):
+			staff = frappe.db.get_value("User", account_owner, ["enabled", "user_type"], as_dict=True)
+			if not staff or not staff.enabled or staff.user_type != "System User" or (
+				account_owner != "Administrator"
+				and {"NGS Internal Staff", "System Manager"}.isdisjoint(frappe.get_roles(account_owner))
+			):
+				frappe.throw(_("Account Owner must be an enabled internal NGS staff member."))
 
 	def before_update_after_submit(self):
 		self.validate()
