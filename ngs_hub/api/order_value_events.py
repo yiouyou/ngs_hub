@@ -33,7 +33,8 @@ def _snapshot(order):
 
 
 def record_order_value(order, method=None):
-	previous = _snapshot(order.get_doc_before_save())
+	# ERP synchronization can load the newly inserted order as the saved snapshot.
+	previous = None if order.flags.in_insert else _snapshot(order.get_doc_before_save())
 	current = _snapshot(order)
 	if current is None and previous is None:
 		return

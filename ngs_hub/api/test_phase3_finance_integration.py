@@ -8,8 +8,10 @@ from frappe.email.doctype.email_account.email_account import EmailAccount
 from frappe.email.doctype.email_queue.email_queue import EmailQueue
 from frappe.utils import add_days, getdate, today
 
-from ngs_hub.api import bank_refunds, finance_notices, invoice_delivery, invoicing, payment_reconciliation, prepayments
+from ngs_hub.api import bank_refunds, finance_notices, invoice_delivery, invoicing, order_adjustments
+from ngs_hub.api import payment_reconciliation, portal, prepayments
 from ngs_hub.api.test_phase2_intake_integration import _rejected, _require_local, _setup
+from ngs_hub.api.test_po_browser_fixture import prepare
 from ngs_hub.api.test_shipments_integration import _label
 from ngs_hub.ngs_hub.doctype.ngs_order import ngs_order
 from ngs_hub.ngs_hub.report.ngs_finance_activity.ngs_finance_activity import execute as report
@@ -32,6 +34,38 @@ def _bank_customer(context, key):
 	receipt, debit = (row["name"] for row in preview["rows"])
 	payment_reconciliation.verify_bank_transaction(receipt, context["customer"], "Verified synthetic bank receipt", 1)
 	return receipt, debit
+
+
+def run_website_order_value_regression():
+	_require_local()
+	actor = frappe.session.user
+	frappe.set_user("Administrator")
+	frappe.db.savepoint("website_order_value")
+	try:
+		context = prepare()
+		frappe.set_user(context["email"])
+		with patch.object(EmailQueue, "send", side_effect=AssertionError("No mail transport allowed")):
+			file = frappe.get_doc({"doctype": "File", "file_name": f"{context['customer']}-value-test.csv",
+				"content": "sample\nvalue-test\n", "is_private": 1}).insert(ignore_permissions=True)
+			payload = {"quote": context["quotes"][0], "purchase_authorization": context["blanket"],
+				"sample_registration_form": file.file_url}
+			order = portal.create_order(payload)["name"]
+			assert portal.create_order(payload)["name"] == order
+			assert frappe.db.get_value("NGS Order", order, "erpnext_sales_order")
+
+			frappe.set_user("Administrator")
+			order_adjustments.adjust_order(order, customer_discount_amount=25, reason="Synthetic discount")
+			events = frappe.get_all("NGS Order Value Event", filters={"order": order},
+				fields=["event_kind", "signed_amount"], order_by="creation asc")
+			assert [(event.event_kind, event.signed_amount) for event in events] == [
+				("Confirmed", 399), ("Adjusted", -25)]
+			_, totals = report({"from_date": today(), "to_date": today(), "period": "Month",
+				"customer": context["customer"]})
+			assert (totals[0]["orders_confirmed"], totals[0]["order_adjustments"]) == (399, -25)
+		return {"website_order_with_erp_sync": True, "confirmed_once": "399.00", "adjustment": "-25.00"}
+	finally:
+		frappe.set_user(actor)
+		frappe.db.rollback(save_point="website_order_value")
 
 
 def _followup_boundary():
