@@ -95,7 +95,7 @@ def _verify_po(order):
 	total = sum(money(row.amount) for row in order.items)
 	if total != money(order.po_commitment):
 		frappe.throw(_("The order total does not match its committed purchase authorization."))
-	check_use(auth, order.customer, order.quote, order.items, total, previous=order.po_commitment)
+	check_use(auth, order.customer, order.quote, order.items, total, previous=order.po_commitment, order_name=order.name)
 
 
 def _receipt_summary(transfer, *, reused=False):

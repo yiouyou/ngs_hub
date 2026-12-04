@@ -22,7 +22,7 @@ _SPEC_FIELDS = (
 	"quote_item", "service", "project_type", "sample_type", "description", "species", "read_depth",
 	"million_reads_per_sample", "add_on_sequencing", "data_analysis", "onsite_service",
 	"onsite_location", "onsite_address", "tissue_dissociation", "nuclei_extraction", "library_qc",
-	"confirmed_tbd_fee", "details_snapshot_version", "is_processing_fee",
+	"confirmed_tbd_fee", "details_snapshot_version", "is_processing_fee", "shipment_charge_ref",
 )
 _PRICE_FIELDS = ("unit_price", "amount", "pricing_details")
 _FLAG_FIELDS = {
@@ -119,7 +119,7 @@ def validate_controlled_changes(order, previous, quote=None):
 		fields = _SPEC_FIELDS if controlled else (*_SPEC_FIELDS, *_CONTROLLED_FIELDS, *_PRICE_FIELDS)
 		for row in order.items:
 			if row.name not in old:
-				if not _is_fee(row):
+				if not _is_fee(row) or (row.get("shipment_charge_ref") and not controlled):
 					frappe.throw(_("Only an explicit processing fee may be added to a saved order."))
 				continue
 			if any(_controlled_value(row, field) != _controlled_value(old[row.name], field) for field in fields):
@@ -130,6 +130,8 @@ def validate_controlled_changes(order, previous, quote=None):
 		frappe.throw(_("The quote must belong to the order customer."), frappe.PermissionError)
 	quoted = {row.name: row for row in quote.get("items", [])} if quote else {}
 	for row in order.items:
+		if row.get("shipment_charge_ref"):
+			frappe.throw(_("Shipment charges can only be added by confirming dispatch."), frappe.PermissionError)
 		source = quoted.get(row.get("quote_item"))
 		if row.get("quote_item") and not source:
 			frappe.throw(_("Every quoted order row must belong to the order's quote."), frappe.PermissionError)
@@ -203,6 +205,8 @@ def _patch_items(order, items):
 			frappe.throw(_("Only quantities and manual prices of this order's saved rows may be adjusted."))
 		seen.add(value["name"])
 		row = known[value["name"]]
+		if row.get("shipment_charge_ref"):
+			frappe.throw(_("A posted shipment charge cannot be changed through Adjust Order."))
 		if "quantity" in value:
 			quantity = _stored_number(value["quantity"], "quantity")
 			if not quantity:
@@ -256,10 +260,54 @@ def allocate_final_total(items, final_total):
 
 def _audit_state(order):
 	fields = ("name", "quote_item", "project_type", "description", "quantity", "is_processing_fee", "use_price_override",
-		"override_unit_price", "unit_price", "amount", "pricing_details")
+		"override_unit_price", "unit_price", "amount", "pricing_details", "shipment_charge_ref")
 	return {"total_amount": float(_total(order.items)), "items": [
 		{field: row.get(field) for field in fields} for row in order.items
 	]}
+
+
+def _check_adjustable(order):
+	order.check_permission("write")
+	frappe.get_doc("NGS Customer", order.customer).check_permission("read")
+	if order.docstatus != 0 or order.status == "Cancelled":
+		frappe.throw(_("Only non-cancelled draft orders can be adjusted."))
+	if order.get("erpnext_sales_order"):
+		status = frappe.db.get_value("Sales Order", order.erpnext_sales_order, "docstatus", for_update=True)
+		if status is None or status != 0:
+			frappe.throw(_("Financial changes require a draft linked ERPNext Sales Order."))
+
+
+def _record_adjustment(order, before, after, reason):
+	payload = json.dumps({"reason": reason, "actor": frappe.session.user, "before": before, "after": after},
+		allow_nan=False, default=str, separators=(",", ":"))
+	order.add_comment("Comment", "Order pricing adjustment<pre>" + escape(payload) + "</pre>")
+
+
+def _append_fee(order, description, fee, shipment=None):
+	order.append("items", {
+		"project_type": "Custom Project", "quantity": 1, "description": description,
+		"use_price_override": 1, "override_unit_price": float(fee), "unit_price": float(fee),
+		"amount": float(fee), "details_snapshot_version": 1, "is_processing_fee": 1,
+		"shipment_charge_ref": shipment,
+	})
+
+
+def apply_shipment_fees(order, shipment, fees):
+	require_order_adjuster()
+	_check_adjustable(order)
+	if frappe.db.exists("NGS Invoice", {"active_order": order.name}):
+		frappe.throw(_("The order already has an active invoice. No shipment charges were applied."))
+	before = _audit_state(order)
+	order.load_doc_before_save(raise_exception=True)
+	order.flags.order_adjustment_token = _ADJUSTMENT_TOKEN
+	try:
+		for label, amount in fees.items():
+			if amount:
+				_append_fee(order, label, amount, shipment)
+		order.save()
+		_record_adjustment(order, before, _audit_state(order), f"Simulated shipment dispatched: {shipment}")
+	finally:
+		order.flags.pop("order_adjustment_token", None)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -271,14 +319,7 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 		frappe.throw(_("An adjustment reason is required."))
 	reason = reason.strip()
 	order = frappe.get_doc("NGS Order", order_name, for_update=True)
-	order.check_permission("write")
-	frappe.get_doc("NGS Customer", order.customer).check_permission("read")
-	if order.docstatus != 0 or order.status == "Cancelled":
-		frappe.throw(_("Only non-cancelled draft orders can be adjusted."))
-	if order.get("erpnext_sales_order"):
-		status = frappe.db.get_value("Sales Order", order.erpnext_sales_order, "docstatus", for_update=True)
-		if status is None or status != 0:
-			frappe.throw(_("Financial changes require a draft linked ERPNext Sales Order."))
+	_check_adjustable(order)
 	fee = _number(processing_fee, "processing fee", money=True) if processing_fee is not None else Decimal(0)
 	if processing_description is not None and not isinstance(processing_description, str):
 		frappe.throw(_("Processing description must be text."))
@@ -288,13 +329,7 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 	try:
 		_patch_items(order, items)
 		if fee:
-			order.append("items", {
-				"project_type": "Custom Project", "quantity": 1,
-				"description": FEE_PREFIX + ((processing_description or "").strip() or reason),
-				"use_price_override": 1, "override_unit_price": float(fee),
-				"unit_price": float(fee), "amount": float(fee), "details_snapshot_version": 1,
-				"is_processing_fee": 1,
-			})
+			_append_fee(order, FEE_PREFIX + ((processing_description or "").strip() or reason), fee)
 		if not order.items:
 			frappe.throw(_("Retain a service row or add an explicit processing fee."))
 		# Normalize once after row edits so final-total weights use actual, pooled pricing.
@@ -305,9 +340,7 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 		if final_total is not None and _total(order.items) != _number(final_total, "final total", money=True):
 			frappe.throw(_("Adjusted prices cannot represent the requested final total exactly."))
 		after = _audit_state(order)
-		payload = json.dumps({"reason": reason, "actor": frappe.session.user, "before": before, "after": after},
-			allow_nan=False, default=str, separators=(",", ":"))
-		order.add_comment("Comment", "Order pricing adjustment<pre>" + escape(payload) + "</pre>")
+		_record_adjustment(order, before, after, reason)
 		return {"name": order.name, **after}
 	finally:
 		order.flags.pop("order_adjustment_token", None)

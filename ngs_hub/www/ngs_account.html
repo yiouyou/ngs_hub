@@ -905,7 +905,7 @@ frappe.ready(() => {
       <div class="ngs-record-actions">
         <button type="button" class="ngs-record-action" data-quote-action="view-quote" data-quote="${escape(quote.name)}">View quote</button>
         <a class="ngs-record-action" href="${escape(quotePdfUrl(quote.name))}" target="_blank" rel="noopener" download>Quote PDF</a>
-        <span class="ngs-record-state-note">Full price details are in the linked quote.</span>
+        <span class="ngs-record-state-note">Quoted service prices are in the linked quote.</span>
       </div>
     `;
   }
@@ -1181,6 +1181,15 @@ frappe.ready(() => {
             <div class="ngs-detail-field"><span>Order reference</span>${escape(order.erpnext_sales_order || 'Not assigned yet')}</div>
           </div>
           ${orderQuoteActions(order)}
+          ${order.shipments?.length ? `
+            <div class="ngs-detail-section">
+              <h4>Simulated shipments</h4>
+              <ul>${order.shipments.map((shipment) => `<li>${escape(shipment.reference)} · ${escape(shipment.direction)}
+                · ${escape(shipment.status)} · <a href="${escape(shipment.label_url)}">Download mock label</a>
+                ${shipment.return_fee ? `<div>Sample Return Fee: $${escape(money(shipment.return_fee))}</div>` : ''}
+                ${shipment.shipping_charge ? `<div>${shipment.direction === 'Return' ? 'Return' : 'Inbound'} Shipping: $${escape(money(shipment.shipping_charge))}</div>` : ''}
+              </li>`).join('')}</ul>
+            </div>` : ''}
           <div class="ngs-detail-section">
             <h4>Documents</h4>
             <div class="ngs-detail-grid">
@@ -1203,6 +1212,13 @@ frappe.ready(() => {
     `;
   }
 
+  function returnOptions(choice) {
+    return [
+      ['', 'Set return preference'],
+      ['Unconfirmed', 'Unconfirmed'], ['Yes', 'Return samples'], ['No', 'Do not return'],
+    ].map(([value, label]) => `<option value="${value}"${value === choice ? ' selected' : ''}${value ? '' : ' disabled'}>${label}</option>`).join('');
+  }
+
   function projectCard(project) {
     const resultTime = (value) => value ? String(value).replace('T', ' ').slice(0, 16) : '';
     const batches = project.batches || [];
@@ -1210,10 +1226,22 @@ frappe.ready(() => {
       <section class="ngs-detail-section">
         <h4>${escape(batch.reference || batch.name)}</h4>
         ${batch.arrival ? `<p class="ngs-muted">Received ${escape(formatDate(batch.arrival))}</p>` : ''}
+        ${project.allow_return_intent && batch.samples.some((sample) => !sample.return_locked) ? `
+          <label>Return preference for this batch
+            <select data-return-batch aria-label="Return preference for available samples in this batch">
+              ${returnOptions('')}
+            </select>
+          </label>` : ''}
         <div class="ngs-sample-qc">${batch.samples.map((sample) => `
           <div class="ngs-sample-qc-item">
             <strong>${escape(sample.label)}</strong>
             ${sample.external_id && sample.external_id !== sample.label ? `<span class="ngs-muted">${escape(sample.external_id)}</span>` : ''}
+            ${project.allow_return_intent ? `<label>Return preference
+              <select data-return-sample="${escape(sample.name)}" data-return-saved="${escape(sample.return_requested || 'Unconfirmed')}"
+                aria-label="Return preference for ${escape(sample.label)}" ${sample.return_locked ? 'disabled' : ''}>
+                ${returnOptions(sample.return_requested || 'Unconfirmed')}
+              </select>
+            </label>` : ''}
             ${sample.results.length ? `<ul>${sample.results.map((result) => `
               <li>
                 ${escape(result.name)} · <strong>${escape(result.status)}</strong> · ${escape(resultTime(result.published_at))}
@@ -1265,6 +1293,33 @@ frappe.ready(() => {
       : 'No orderable quotes are available. <button type="button" class="ngs-text-action" data-order-empty-action="create-quote">Create a new quote</button> or <button type="button" class="ngs-text-action" data-order-empty-action="review-quotes">review existing quotes</button>.';
     syncOrderMode(document.getElementById('ngs-order-form'));
   }
+
+  document.getElementById('ngs-projects').addEventListener('change', async (event) => {
+    const control = event.target.closest('[data-return-batch], [data-return-sample]');
+    if (!control || !control.value) return;
+    const section = control.closest('.ngs-detail-section');
+    const batch = !control.hasAttribute('data-return-sample');
+    const available = Array.from(section.querySelectorAll('[data-return-sample]:not(:disabled)'));
+    const targets = batch ? available : [control];
+    const interactive = [...available, ...section.querySelectorAll('[data-return-batch]')];
+    const choice = control.value;
+    try {
+      interactive.forEach((select) => { select.disabled = true; });
+      await frappe.call('ngs_hub.api.shipments.set_return_intent', {
+        project: control.closest('[data-record-name]').dataset.recordName,
+        samples: JSON.stringify(targets.map((select) => select.dataset.returnSample)),
+        choice,
+      });
+      targets.forEach((select) => { select.value = choice; select.dataset.returnSaved = choice; });
+      setAccountMessage('Return preference saved.');
+    } catch {
+      if (!batch) control.value = control.dataset.returnSaved;
+      setAccountMessage('Could not save the return preference.', true);
+    } finally {
+      interactive.forEach((select) => { select.disabled = false; });
+      if (batch) control.value = '';
+    }
+  });
 
   function activatePanel(button, focus = false) {
     setAccountMessage('');

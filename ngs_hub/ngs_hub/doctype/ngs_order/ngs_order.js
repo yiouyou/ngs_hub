@@ -27,6 +27,7 @@ frappe.ui.form.on("NGS Order", {
 			add_review_buttons(frm);
 			add_order_billing_buttons(frm);
 			add_sample_intake_button(frm);
+			add_mock_shipments_button(frm);
 		}
 	},
 });
@@ -83,6 +84,300 @@ function add_sample_intake_button(frm) {
 	}, __("Actions"));
 }
 
+function add_mock_shipments_button(frm) {
+	if (!(frappe.user_roles || []).some(role => ["NGS Internal Staff", "System Manager"].includes(role))) return;
+	frm.add_custom_button(__("Mock Shipments"), () => open_mock_shipments(frm), __("Actions"));
+}
+
+function mock_shipment_checked(value) {
+	return value === true || value === 1 || value === "1";
+}
+
+async function mock_shipment_call(action, args, write = false) {
+	try {
+		const response = await frappe.call({
+			method: `ngs_hub.api.shipments.${action}`,
+			type: write ? "POST" : "GET",
+			args,
+			freeze: write,
+		});
+		return response?.exc ? null : response;
+	} catch (error) {
+		if (!error?.responseJSON?._server_messages) {
+			frappe.msgprint(__("The mock shipment request failed. Please try again."));
+		}
+		return null;
+	}
+}
+
+async function open_mock_shipments(frm, selected = "") {
+	if (frm.is_new() || !saved_order_required(frm) || frm.__ngs_mock_shipments_loading) return;
+	if (frm.__ngs_mock_shipments_dialog?.is_visible) return;
+	const order_name = frm.doc.name;
+	frm.__ngs_mock_shipments_loading = true;
+	try {
+		const response = await mock_shipment_call("list_shipments", {order_name});
+		if (!response || frm.doc.name !== order_name) return;
+		const data = response.message;
+		if (!mock_shipment_checked(data?.enabled)) {
+			frappe.msgprint(__("Mock shipping is not enabled on this site."));
+			return;
+		}
+		show_mock_shipments(frm, order_name, data, selected);
+	} finally {
+		frm.__ngs_mock_shipments_loading = false;
+	}
+}
+
+function mock_shipment_element(parent, tag, text) {
+	const element = document.createElement(tag);
+	if (text != null) element.textContent = text;
+	parent.append(element);
+	return element;
+}
+
+function mock_shipment_label_url(value) {
+	if (typeof value !== "string" || !value.trim()) return null;
+	try {
+		const url = new URL(value, window.location.origin);
+		return (url.protocol === "http:" || url.protocol === "https:") &&
+			url.origin === window.location.origin && !url.username && !url.password ? url.href : null;
+	} catch {
+		return null;
+	}
+}
+
+function show_mock_shipments(frm, order_name, {shipments = [], returnable_samples = []}, selected) {
+	const can_edit = frm.doc.docstatus === 0 &&
+		["Submitted", "In Review", "Accepted", "In Progress"].includes(frm.doc.status) &&
+		frm.doc.purchase_authorization && frm.doc.quote && Number(frm.doc.po_commitment) > 0;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Mock Shipments"),
+		animate: false,
+		fields: [{fieldname: "shipments", fieldtype: "HTML"}],
+		secondary_action_label: can_edit ? __("New Shipment") : undefined,
+		secondary_action: can_edit ? () => {
+			dialog.hide();
+			show_mock_shipment_create(frm, order_name, returnable_samples);
+		} : undefined,
+	});
+	frm.__ngs_mock_shipments_dialog = dialog;
+	dialog.$wrapper.one("hidden.bs.modal", () => {
+		if (frm.__ngs_mock_shipments_dialog === dialog) frm.__ngs_mock_shipments_dialog = null;
+		dialog.$wrapper.remove();
+	});
+	const root = dialog.fields_dict.shipments.$wrapper.get(0);
+	if (!shipments.length) {
+		mock_shipment_element(root, "p", __("No mock shipments for this order."));
+	} else {
+		const label = mock_shipment_element(root, "label", __("Shipment"));
+		label.className = "control-label";
+		const select = mock_shipment_element(label, "select");
+		select.className = "form-control";
+		const by_name = new Map(shipments.map(row => [row.name, row]));
+		for (const row of shipments) {
+			const option = mock_shipment_element(select, "option", [row.reference || row.name, row.direction, row.status].join(" / "));
+			option.value = row.name;
+		}
+		if (by_name.has(selected)) select.value = selected;
+		const details = mock_shipment_element(root, "div");
+		const render = () => {
+			const row = by_name.get(select.value);
+			details.replaceChildren();
+			if (!row) return;
+			const list = mock_shipment_element(details, "dl");
+			const yes_no = value => mock_shipment_checked(value) ? __("Yes") : __("No");
+			const fields = [
+				[__("Payer"), row.payer],
+				[__("Freight authorized"), yes_no(row.allow_freight)],
+				[__("Estimated carrier cost"), row.estimated_cost],
+				[__("Actual carrier cost"), row.actual_cost],
+				[__("Shipping charge"), row.shipping_charge],
+				[__("Tracking number"), row.tracking_number],
+			];
+			if (row.direction === "Return") {
+				fields.splice(2, 0, [__("Return fee authorized"), yes_no(row.allow_return_fee)]);
+				fields.splice(-1, 0, [__("Return fee"), row.return_fee]);
+			}
+			for (const [key, value] of fields) {
+				if (value == null || value === "") continue;
+				mock_shipment_element(list, "dt", key);
+				mock_shipment_element(list, "dd", String(value));
+			}
+			if (["Label Ready", "Dispatched"].includes(row.status)) {
+				const url = mock_shipment_label_url(row.label_url);
+				if (url) {
+					const link = mock_shipment_element(details, "a", __("Download / Reprint Label"));
+					link.className = "btn btn-default btn-sm";
+					link.href = url;
+					link.target = "_blank";
+					link.rel = "noopener noreferrer";
+				}
+			}
+			if (!can_edit) return;
+			const action = (label, run) => {
+				const button = mock_shipment_element(details, "button", label);
+				button.type = "button";
+				button.className = "btn btn-default btn-sm";
+				button.addEventListener("click", () => {
+					if (!dialog.is_visible) return;
+					dialog.hide();
+					run();
+				});
+			};
+			const terms = () => show_mock_shipment_terms(frm, order_name, row);
+			const void_shipment = title => show_mock_shipment_action(frm, order_name, row, "void_label",
+				title, __("Void this mock shipment? Any selected samples will be released."));
+			switch (row.status) {
+				case "Pending Terms":
+					action(__("Confirm Terms"), terms);
+					action(__("Void Shipment"), () => void_shipment(__("Void Shipment")));
+					break;
+				case "Ready for Label":
+					if (mock_shipment_checked(row.terms_confirmed)) {
+						action(__("Generate Label"), () => show_mock_shipment_action(frm, order_name, row, "issue_label",
+							__("Generate Label"), __("Generate a simulated label for this shipment.")));
+					}
+					action(__("Edit Terms"), terms);
+					action(__("Void Shipment"), () => void_shipment(__("Void Shipment")));
+					break;
+				case "Label Ready":
+					action(__("Void Label"), () => void_shipment(__("Void Label")));
+					action(__("Confirm Dispatch"), () => show_mock_shipment_action(frm, order_name, row, "confirm_dispatch",
+						__("Confirm Dispatch"), __("Record dispatch and apply any authorized charges to the order."), [
+							{fieldname: "actual_cost", fieldtype: "Currency", label: __("Actual carrier cost"), reqd: 1,
+								non_negative: 1},
+						]));
+					break;
+			}
+		};
+		select.addEventListener("change", render);
+		render();
+	}
+	dialog.show();
+}
+
+function mock_shipment_form(frm, order_name, selected, title, fields, submit) {
+	const dialog = new frappe.ui.Dialog({
+		title,
+		fields,
+		animate: false,
+		secondary_action_label: __("Back to Shipments"),
+		secondary_action: () => {
+			if (dialog.__ngs_busy) return;
+			dialog.hide();
+			void open_mock_shipments(frm, selected);
+		},
+		primary_action_label: title,
+		async primary_action(values) {
+			if (dialog.__ngs_busy || frm.doc.name !== order_name || !saved_order_required(frm)) return;
+			dialog.__ngs_busy = true;
+			dialog.get_primary_btn().prop("disabled", true);
+			dialog.get_secondary_btn().prop("disabled", true);
+			try {
+				const result = await submit(values);
+				if (!result) return;
+				const reopen = dialog.is_visible && frm.doc.name === order_name;
+				dialog.hide();
+				if (!reopen) return;
+				if (result.reload_order) {
+					try {
+						await frm.reload_doc();
+					} catch {
+						frappe.msgprint(__("Dispatch was recorded. Reload the order to see the updated charges."));
+					}
+				}
+				if (frm.doc.name === order_name) await open_mock_shipments(frm, result.name || selected);
+			} finally {
+				dialog.__ngs_busy = false;
+				dialog.get_primary_btn().prop("disabled", false);
+				dialog.get_secondary_btn().prop("disabled", false);
+			}
+		},
+	});
+	dialog.$wrapper.one("hidden.bs.modal", () => dialog.$wrapper.remove());
+	return dialog;
+}
+
+function show_mock_shipment_create(frm, order_name, samples) {
+	const directions = samples.length ? "Inbound\nReturn" : "Inbound";
+	let sample_list;
+	const dialog = mock_shipment_form(frm, order_name, "", __("Create Mock Shipment"), [
+		{fieldname: "reference", fieldtype: "Data", label: __("Shipment Reference"), reqd: 1},
+		{fieldname: "direction", fieldtype: "Select", label: __("Direction"), options: directions, reqd: 1,
+			default: "Inbound", onchange() {
+				if (sample_list) sample_list.hidden = dialog.get_value("direction") !== "Return";
+			}},
+		{fieldname: "samples", fieldtype: "HTML"},
+	], async values => {
+		const reference = values.reference.trim();
+		const names = values.direction === "Return"
+			? Array.from(sample_list.querySelectorAll("input:checked"), input => input.value) : [];
+		if (!reference || (values.direction === "Return" && !names.length)) {
+			frappe.msgprint(!reference ? __("Enter a shipment reference.") : __("Select at least one sample to return."));
+			return null;
+		}
+		const response = await mock_shipment_call("create_shipment", {
+			order_name, reference, direction: values.direction, samples: JSON.stringify(names),
+		}, true);
+		return response && {name: response.message?.name};
+	});
+	sample_list = mock_shipment_element(dialog.fields_dict.samples.$wrapper.get(0), "fieldset");
+	sample_list.hidden = dialog.get_value("direction") !== "Return";
+	mock_shipment_element(sample_list, "legend", __("Return samples"));
+	for (const sample of samples) {
+		const row = mock_shipment_element(sample_list, "div");
+		const label = mock_shipment_element(row, "label");
+		const control = mock_shipment_element(label, "input");
+		control.type = "checkbox";
+		control.value = sample.name;
+		label.append(document.createTextNode(` ${sample.label || sample.name}`));
+	}
+	dialog.show();
+}
+
+function show_mock_shipment_terms(frm, order_name, row) {
+	const returning = row.direction === "Return";
+	const title = row.status === "Ready for Label" ? __("Edit Terms") : __("Confirm Terms");
+	const dialog = mock_shipment_form(frm, order_name, row.name, title, [
+		{fieldname: "payer", fieldtype: "Select", label: __("Carrier Payer"),
+			options: "Company\nCustomer\nThird party", default: row.payer || "Company", reqd: 1},
+		{fieldname: "allow_freight", fieldtype: "Check", label: __("PO authorizes freight charges"),
+			depends_on: "eval:doc.payer === 'Company'",
+			default: mock_shipment_checked(row.allow_freight) ? 1 : 0},
+		...(returning ? [{fieldname: "allow_return_fee", fieldtype: "Check", label: __("PO authorizes the return fee"),
+			default: mock_shipment_checked(row.allow_return_fee) ? 1 : 0}] : []),
+		{fieldname: "estimated_cost", fieldtype: "Currency", label: __("Estimated carrier cost"),
+			default: row.estimated_cost ?? 0, non_negative: 1, reqd: 1},
+		{fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1},
+	], async ({payer, allow_freight, allow_return_fee, estimated_cost, reason}) => {
+		if (returning && !mock_shipment_checked(allow_return_fee)) {
+			frappe.msgprint(__("The PO must authorize the return fee before confirming return terms."));
+			return null;
+		}
+		const response = await mock_shipment_call("confirm_terms", {
+			shipment: row.name, payer, allow_freight: payer === "Company" && mock_shipment_checked(allow_freight) ? 1 : 0,
+			allow_return_fee: allow_return_fee || 0, estimated_cost, reason,
+		}, true);
+		return response && {};
+	});
+	dialog.show();
+}
+
+function show_mock_shipment_action(frm, order_name, row, method, title, description, fields = []) {
+	const dialog = mock_shipment_form(frm, order_name, row.name, title,
+		[{fieldname: "confirmation", fieldtype: "HTML"}, ...fields], async values => {
+			const args = {shipment: row.name};
+			if (method === "confirm_dispatch") args.actual_cost = values.actual_cost;
+			const response = await mock_shipment_call(method, args, true);
+			return response && {reload_order: method === "confirm_dispatch"};
+		});
+	const root = dialog.fields_dict.confirmation.$wrapper.get(0);
+	mock_shipment_element(root, "p", row.reference || row.name);
+	mock_shipment_element(root, "p", description);
+	dialog.show();
+}
+
 function add_order_billing_buttons(frm) {
 	const roles = frappe.user_roles || [];
 	if (!roles.some(role => ["NGS Internal Staff", "System Manager"].includes(role))) return;
@@ -131,7 +426,7 @@ function show_order_adjustment(frm) {
 		fields: [
 			{ fieldname: "items", fieldtype: "Table", label: __("Order Items"),
 				cannot_add_rows: true, cannot_delete_rows: true, in_place_edit: true,
-				data: (frm.doc.items || []).map(row => ({ name: row.name, row_name: row.name,
+				data: (frm.doc.items || []).filter(row => !row.shipment_charge_ref).map(row => ({ name: row.name, row_name: row.name,
 					product: row.description || row.project_type, quantity: row.quantity,
 					remove: 0,
 					use_price_override: row.use_price_override || 0,

@@ -34,13 +34,17 @@ def service_codes(text):
 	return {code.strip() for code in (text or "").splitlines() if code.strip()}
 
 
-def check_use(auth, customer, quote, items, requested, previous=0, on_date=None):
+def check_use(auth, customer, quote, items, requested, previous=0, on_date=None, order_name=None):
 	if auth.customer != customer:
 		frappe.throw(_("This PO is not authorized for the customer."), frappe.PermissionError)
 	date = getdate(on_date or today())
 	if (auth.status != "Active" or auth.currency != "USD" or not auth.valid_from
 			or not auth.valid_until or not getdate(auth.valid_from) <= date <= getdate(auth.valid_until)):
 		frappe.throw(_("The purchase authorization is not active for this date and currency."))
+	if any(item.get("shipment_charge_ref") for item in items):
+		from ngs_hub.api.shipments import verify_charge_rows
+
+		items = verify_charge_rows(order_name, customer, items)
 	if auth.kind == "Standard":
 		if auth.quote != quote:
 			frappe.throw(_("This PO is authorized for a different quote."))
@@ -164,7 +168,7 @@ def reserve(order, previous):
 	auth = frappe.db.get_value(AUTH, order.purchase_authorization, "*", as_dict=True, for_update=True)
 	if not auth:
 		frappe.throw(_("Purchase authorization was not found."))
-	balance = check_use(auth, order.customer, order.quote, items, total, previous=old_amount)
+	balance = check_use(auth, order.customer, order.quote, items, total, previous=old_amount, order_name=order.name)
 	order.po_number = auth.po_number
 	order.po_file = None
 	order.no_po_available = 0
