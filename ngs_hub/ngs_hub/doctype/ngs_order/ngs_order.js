@@ -26,9 +26,62 @@ frappe.ui.form.on("NGS Order", {
 			}
 			add_review_buttons(frm);
 			add_order_billing_buttons(frm);
+			add_sample_intake_button(frm);
 		}
 	},
 });
+
+function add_sample_intake_button(frm) {
+	const roles = frappe.user_roles || [];
+	if (!roles.some(role => ["NGS Internal Staff", "System Manager"].includes(role))) return;
+	const lines = (frm.doc.items || []).filter(row => !row.is_processing_fee && (row.service || row.quote_item));
+	if (frm.doc.docstatus === 2 || !frm.doc.purchase_authorization || !lines.length ||
+		!["Submitted", "In Review", "Accepted", "In Progress"].includes(frm.doc.status)) return;
+	frm.add_custom_button(__("Confirm Sample Receipt"), () => {
+		if (!saved_order_required(frm)) return;
+		const list = (value) => (value || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+		const dialog = new frappe.ui.Dialog({
+			title: __("Confirm Sample Receipt"),
+			fields: [
+				{fieldname: "order_item", fieldtype: "Select", label: __("Service line"), reqd: 1,
+					options: lines.map(row => ({value: row.name, label: `${row.idx}. ${row.project_type || row.service}`}))},
+				{fieldname: "shipment_reference", fieldtype: "Data", label: __("Shipment or receipt reference"), reqd: 1},
+				{fieldname: "mode", fieldtype: "Select", label: __("Receipt mode"), options: "Mail\nOnsite\nPickup\nDropoff", reqd: 1},
+				{fieldname: "tracking_number", fieldtype: "Data", label: __("Tracking number")},
+				{fieldname: "carrier", fieldtype: "Data", label: __("Carrier")},
+				{fieldname: "sample_ids", fieldtype: "Small Text", label: __("Received sample IDs (one per line)"), reqd: 1},
+				{fieldname: "expected_ids", fieldtype: "Small Text", label: __("Expected sample IDs (one per line)")},
+				{fieldname: "return_requested", fieldtype: "Select", label: __("Return requested for these samples"),
+					options: "Unconfirmed\nYes\nNo", default: "Unconfirmed"},
+				{fieldname: "class_type", fieldtype: "Select", label: __("Lab class (for custom services)"),
+					options: "\nDNAseq\nRNAseq\nSingleCell\nMeta"},
+			],
+			primary_action_label: __("Confirm Receipt"),
+			async primary_action(values) {
+				if (dialog.__ngs_busy) return;
+				dialog.__ngs_busy = true;
+				dialog.get_primary_btn().prop("disabled", true);
+				try {
+					const {sample_ids, expected_ids, return_requested, ...receipt} = values;
+					const answer = await frappe.call({
+						method: "ngs_hub.api.sample_intake.confirm_receipt", type: "POST", freeze: true,
+						args: { ...receipt, order_name: frm.doc.name,
+							samples: JSON.stringify(list(sample_ids).map(id => ({id, return_requested}))),
+							expected_samples: expected_ids ? JSON.stringify(list(expected_ids)) : undefined },
+					});
+					if (answer.message?.transfer) {
+						dialog.hide();
+						frappe.set_route("Form", "NGS Sample Transfer", answer.message.transfer);
+					}
+				} finally {
+					dialog.__ngs_busy = false;
+					dialog.get_primary_btn().prop("disabled", false);
+				}
+			},
+		});
+		dialog.show();
+	}, __("Actions"));
+}
 
 function add_order_billing_buttons(frm) {
 	const roles = frappe.user_roles || [];

@@ -6,6 +6,10 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "intake_order",
+  "intake_order_item",
+  "intake_expected_samples",
+  "intake_released_at",
   "customer",
   "class_type",
   "attachments",
@@ -15,6 +19,38 @@
   "amended_from"
  ],
  "fields": [
+  {
+   "fieldname": "intake_order",
+   "fieldtype": "Link",
+   "label": "Source Order",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Order",
+   "search_index": 1
+  },
+  {
+   "fieldname": "intake_order_item",
+   "fieldtype": "Data",
+   "label": "Source Order Line",
+   "read_only": 1,
+   "no_copy": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "intake_expected_samples",
+   "fieldtype": "Long Text",
+   "label": "Expected Sample IDs",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "intake_released_at",
+   "fieldtype": "Datetime",
+   "label": "Ready for Lab",
+   "read_only": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "amended_from",
    "fieldtype": "Link",

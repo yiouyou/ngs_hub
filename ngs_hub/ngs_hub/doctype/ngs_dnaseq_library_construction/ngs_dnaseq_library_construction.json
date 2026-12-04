@@ -7,6 +7,8 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "customer_qc_released_at",
+  "customer_qc_released_by",
   "customer",
   "project",
   "sample_transfer",
@@ -30,6 +32,21 @@
   "amended_from"
  ],
  "fields": [
+  {
+   "fieldname": "customer_qc_released_at",
+   "fieldtype": "Datetime",
+   "label": "Customer QC Released At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "customer_qc_released_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Customer QC Released By",
+   "read_only": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "section_break_trpi",
    "fieldtype": "Section Break"

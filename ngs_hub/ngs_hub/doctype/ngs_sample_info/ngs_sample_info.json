@@ -7,6 +7,9 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "intake_sample_id",
+  "intake_sample_key",
+  "intake_return_requested",
   "inside_section",
   "customer",
   "project",
@@ -30,6 +33,30 @@
   "amended_from"
  ],
  "fields": [
+  {
+   "fieldname": "intake_sample_id",
+   "fieldtype": "Data",
+   "label": "External Sample ID",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "intake_sample_key",
+   "fieldtype": "Data",
+   "label": "Intake Sample Key",
+   "read_only": 1,
+   "no_copy": 1,
+   "unique": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "intake_return_requested",
+   "fieldtype": "Select",
+   "label": "Return Requested",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "\nUnconfirmed\nYes\nNo"
+  },
   {
    "fieldname": "sample_name",
    "fieldtype": "Data",

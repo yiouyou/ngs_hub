@@ -563,25 +563,6 @@ def download_order_pdf(order):
 	frappe.local.response.type = "download"
 
 
-def attach_project_sample_qc(projects):
-	if not projects:
-		return projects
-	project_names = [project.name for project in projects]
-	samples = frappe.get_all(
-		"NGS Sample Info",
-		filters={"project": ["in", project_names]},
-		fields=["name", "project", "sample_name", "sample_index", "sample_wvc", "qc_fig", "modified"],
-		order_by="idx asc, creation asc",
-		limit=200,
-	)
-	samples_by_project = {}
-	for sample in samples:
-		samples_by_project.setdefault(sample.project, []).append(sample)
-	for project in projects:
-		project["sample_qc"] = samples_by_project.get(project.name, [])
-	return projects
-
-
 def attach_quote_items(quotes):
 	if not quotes:
 		return quotes
@@ -744,6 +725,8 @@ def create_ngs_user_account(payload):
 
 @frappe.whitelist()
 def get_portal_context():
+	from ngs_hub.api.project_qc import customer_projects
+
 	customer = get_current_customer()
 	data = {"customer": None, "quotes": [], "orders": [], "projects": [], "services": []}
 	if customer:
@@ -780,13 +763,7 @@ def get_portal_context():
 			order_by="modified desc",
 			limit=20,
 		))
-		data["projects"] = attach_project_sample_qc(frappe.get_all(
-			"NGS Project",
-			filters={"customer": customer},
-			fields=["name", "class_type", "modified"],
-			order_by="modified desc",
-			limit=20,
-		))
+		data["projects"] = customer_projects(customer)
 	data["services"] = frappe.get_all(
 		"NGS Service Catalog",
 		filters={"enabled": 1},

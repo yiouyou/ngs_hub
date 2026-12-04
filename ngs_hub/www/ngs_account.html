@@ -395,7 +395,7 @@ frappe.ready(() => {
 
   function escape(value) {
     const div = document.createElement('div');
-    div.textContent = value || '';
+    div.textContent = value ?? '';
     return div.innerHTML;
   }
 
@@ -1204,34 +1204,42 @@ frappe.ready(() => {
   }
 
   function projectCard(project) {
-    const sampleQc = project.sample_qc || [];
-    const sampleCount = sampleQc.length;
-    const qcCount = sampleQc.filter((sample) => sample.qc_fig).length;
-    const samples = sampleQc.length
-      ? `<div class="ngs-sample-qc">${sampleQc.map((sample) => `
+    const resultTime = (value) => value ? String(value).replace('T', ' ').slice(0, 16) : '';
+    const batches = project.batches || [];
+    const detail = batches.length ? batches.map((batch) => `
+      <section class="ngs-detail-section">
+        <h4>${escape(batch.reference || batch.name)}</h4>
+        ${batch.arrival ? `<p class="ngs-muted">Received ${escape(formatDate(batch.arrival))}</p>` : ''}
+        <div class="ngs-sample-qc">${batch.samples.map((sample) => `
           <div class="ngs-sample-qc-item">
-            <div><strong>${escape(sample.sample_name || sample.name)}</strong><div class="ngs-muted">${escape(sample.sample_wvc || sample.sample_index || '')}</div></div>
-            ${sample.qc_fig ? `<img class="ngs-qc-image" src="${escape(sample.qc_fig)}" alt="QC chart for ${escape(sample.sample_name || sample.name)}">` : '<div class="ngs-muted">No QC chart uploaded.</div>'}
-          </div>
-        `).join('')}</div>`
-      : '<p class="ngs-muted">No sample QC charts yet.</p>';
+            <strong>${escape(sample.label)}</strong>
+            ${sample.external_id && sample.external_id !== sample.label ? `<span class="ngs-muted">${escape(sample.external_id)}</span>` : ''}
+            ${sample.results.length ? `<ul>${sample.results.map((result) => `
+              <li>
+                ${escape(result.name)} · <strong>${escape(result.status)}</strong> · ${escape(resultTime(result.published_at))}
+                ${result.report ? ` · <a href="${escape(result.report)}">QC report</a>` : ''}
+                ${result.figure ? ` · <a href="${escape(result.figure)}">QC figure</a>` : ''}
+              </li>`).join('')}</ul>` : '<span class="ngs-muted">QC pending</span>'}
+          </div>`).join('')}</div>
+      </section>`).join('') : '<p class="ngs-muted">No samples registered yet.</p>';
     return `
-      <article class="ngs-record">
+      <article class="ngs-record" data-record-name="${escape(project.name)}">
         <button type="button" class="ngs-record-toggle" aria-expanded="false">
           <span class="ngs-record-main">
             <span class="ngs-record-title"><strong>${escape(project.name)}</strong><span class="ngs-status">${escape(project.class_type || '')}</span></span>
-            <span class="ngs-record-meta">${sampleCount} sample${sampleCount === 1 ? '' : 's'} · ${qcCount} QC chart${qcCount === 1 ? '' : 's'} · Updated ${escape(formatDate(project.modified))}</span>
+            <span class="ngs-record-meta">${escape(project.received)} received · ${escape(project.with_results)} with QC results${project.expected == null ? '' : ` · ${escape(project.not_received)} not yet received`}</span>
           </span>
           <span class="ngs-record-chevron">Details</span>
         </button>
         <div class="ngs-record-detail ngs-project-detail">
           <div class="ngs-detail-grid">
             <div class="ngs-detail-field"><span>Project type</span>${escape(project.class_type || '')}</div>
-            <div class="ngs-detail-field"><span>Samples</span>${sampleCount}</div>
-            <div class="ngs-detail-field"><span>QC charts</span>${qcCount}</div>
-            <div class="ngs-detail-field"><span>Updated</span>${escape(formatDate(project.modified))}</div>
+            ${project.order ? `<div class="ngs-detail-field"><span>Order</span>${escape(project.order)}</div>` : ''}
+            <div class="ngs-detail-field"><span>QC pending</span>${escape(project.pending)}</div>
+            <div class="ngs-detail-field"><span>Published library results</span>${escape(project.published_libraries)}</div>
+            ${project.expected == null ? '' : `<div class="ngs-detail-field"><span>Expected samples</span>${escape(project.expected)}</div>`}
           </div>
-          ${samples}
+          ${detail}
         </div>
       </article>
     `;
@@ -1346,6 +1354,12 @@ frappe.ready(() => {
     const tab = params.get('tab');
     const quoteName = params.get('quote');
     const orderName = params.get('order');
+
+    if (tab === 'projects') {
+      activatePanel(document.getElementById('tab-projects'));
+      if (params.get('project')) openRecordByName('ngs-projects', params.get('project'));
+      return;
+    }
 
     if (tab === 'order' || orderName) {
       activatePanel(document.getElementById('tab-order'));

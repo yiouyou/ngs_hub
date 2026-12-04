@@ -127,6 +127,10 @@ web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620d"
 doctype_js = {
 	"NGS Quote": "public/js/desk_item_details.js",
 	"NGS Order": "public/js/desk_item_details.js",
+	"NGS DNAseq Library Construction": "public/js/publish_library_qc.js",
+	"NGS RNAseq Library Construction": "public/js/publish_library_qc.js",
+	"NGS SingleCell Library Construction": "public/js/publish_library_qc.js",
+	"NGS Meta Library Construction": "public/js/publish_library_qc.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
