@@ -1,0 +1,19 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Invoice Portal Event",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "allow_rename": 0,
+ "field_order": ["invoice", "attempt", "event", "receipt", "notes", "recorded_by", "recorded_at", "pdf_sha256"],
+ "fields": [
+  {"fieldname": "invoice", "fieldtype": "Link", "options": "NGS Invoice", "label": "Invoice", "reqd": 1, "search_index": 1},
+  {"fieldname": "attempt", "fieldtype": "Data", "label": "Attempt", "reqd": 1},
+  {"fieldname": "event", "fieldtype": "Select", "options": "Submitted\nRejected\nAccepted", "label": "Event", "reqd": 1},
+  {"fieldname": "receipt", "fieldtype": "Data", "label": "Receipt", "reqd": 1},
+  {"fieldname": "notes", "fieldtype": "Small Text", "label": "Notes"},
+  {"fieldname": "recorded_by", "fieldtype": "Link", "options": "User", "label": "Recorded By", "reqd": 1},
+  {"fieldname": "recorded_at", "fieldtype": "Datetime", "label": "Recorded At", "reqd": 1},
+  {"fieldname": "pdf_sha256", "fieldtype": "Data", "label": "PDF SHA-256", "reqd": 1}
+ ],
+ "permissions": []
+}

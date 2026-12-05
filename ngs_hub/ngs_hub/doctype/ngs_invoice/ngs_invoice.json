@@ -18,9 +18,16 @@
   "customer_type",
   "billing_address",
   "invoice_email_address",
+  "invoice_delivery_method",
+  "customer_portal_url",
+  "portal_submission_rules",
+  "email_sent_at",
+  "portal_accepted_at",
+  "delivery_succeeded_at",
   "payment_terms_days",
   "currency",
   "total_amount",
+  "customer_discount_amount",
   "po_number",
   "items_snapshot",
   "company_snapshot",
@@ -114,8 +121,52 @@
    "label": "Invoice Email Address",
    "read_only": 1,
    "no_copy": 1,
-   "options": "Email",
-   "reqd": 1
+   "options": "Email"
+  },
+  {
+   "fieldname": "invoice_delivery_method",
+   "fieldtype": "Select",
+   "label": "Invoice Delivery Method",
+   "options": "Email\nPortal\nBoth",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "customer_portal_url",
+   "fieldtype": "Data",
+   "label": "Customer Portal URL",
+   "options": "URL",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "portal_submission_rules",
+   "fieldtype": "Small Text",
+   "label": "Portal Submission Rules",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "email_sent_at",
+   "fieldtype": "Datetime",
+   "label": "Email Sent At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "portal_accepted_at",
+   "fieldtype": "Datetime",
+   "label": "Portal Accepted At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "delivery_succeeded_at",
+   "fieldtype": "Datetime",
+   "label": "Delivery Succeeded At",
+   "read_only": 1,
+   "no_copy": 1,
+   "search_index": 1
   },
   {
    "fieldname": "payment_terms_days",
@@ -143,6 +194,16 @@
    "precision": "2",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "customer_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Customer Discount",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0",
+   "options": "currency",
+   "precision": "2"
   },
   {
    "fieldname": "po_number",

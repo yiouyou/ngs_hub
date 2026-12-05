@@ -7,6 +7,9 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "intake_batch_ref",
+  "intake_batch_key",
+  "intake_signature",
   "customer",
   "project",
   "class_type",
@@ -29,6 +32,30 @@
   "amended_from"
  ],
  "fields": [
+  {
+   "fieldname": "intake_batch_ref",
+   "fieldtype": "Data",
+   "label": "Shipment Reference",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "intake_batch_key",
+   "fieldtype": "Data",
+   "label": "Receipt Key",
+   "read_only": 1,
+   "no_copy": 1,
+   "unique": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "intake_signature",
+   "fieldtype": "Data",
+   "label": "Receipt Signature",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
   {
    "fieldname": "section_break_rprt",
    "fieldtype": "Section Break"

@@ -1,0 +1,142 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Payment Allocation",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "allow_rename": 0,
+ "field_order": [
+  "bank_transaction",
+  "invoice",
+  "customer",
+  "movement_type",
+  "amount",
+  "currency",
+  "posting_date",
+  "request_key",
+  "reason",
+  "recorded_by",
+  "reverses"
+ ],
+ "fields": [
+  {
+   "fieldname": "bank_transaction",
+   "fieldtype": "Link",
+   "label": "Bank Transaction",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Bank Transaction",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "invoice",
+   "fieldtype": "Link",
+   "label": "Invoice",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Invoice",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Verified Customer",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Customer",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "movement_type",
+   "fieldtype": "Select",
+   "label": "Movement Type",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "Apply\nReverse"
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Signed Amount",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "currency",
+   "precision": "2",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "request_key",
+   "fieldtype": "Data",
+   "label": "Request Key",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1,
+   "no_copy": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "recorded_by",
+   "fieldtype": "Link",
+   "label": "Recorded By",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "reverses",
+   "fieldtype": "Link",
+   "label": "Reverses Allocation",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "NGS Payment Allocation",
+   "unique": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "NGS Internal Staff",
+   "read": 1,
+   "select": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "actions": [],
+ "links": [],
+ "states": []
+}

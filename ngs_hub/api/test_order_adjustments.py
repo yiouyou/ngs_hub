@@ -488,11 +488,11 @@ class TestOrderAdjustments(TestCase):
 		self.order.set("__islocal", 1)
 		self.order.items[0].update({"use_price_override": 1, "override_unit_price": 12})
 		self.quote.get("items")[0].update({"name": "QUOTE-ROW-A", "use_price_override": 1, "override_unit_price": 12})
-		self.order.validate()
+		self.order.validate_and_price_items()
 		self.assertEqual(self.order.items[0].unit_price, 12)
 		self.order.items[0].override_unit_price = 0
 		with self.assertRaises(frappe.PermissionError):
-			self.order.validate()
+			self.order.validate_and_price_items()
 
 	def test_audit_is_escaped_and_contains_reason_actor_and_before_after(self):
 		order_adjustments.adjust_order(self.order.name, final_total=12.34, reason="<script>review</script>")

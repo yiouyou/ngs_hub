@@ -1,0 +1,23 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Finance Notice",
+ "module": "NGS Hub",
+ "field_order": ["category", "status", "customer", "invoice", "source_event", "recipient", "email_queue", "last_error"],
+ "fields": [
+  {"fieldname": "category", "fieldtype": "Select", "label": "Notice", "options": "Past Due\nLow Prepayment\nDelivery Failure", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Queued\nSkipped", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "NGS Customer", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "invoice", "fieldtype": "Link", "label": "Invoice", "options": "NGS Invoice", "read_only": 1},
+  {"fieldname": "source_event", "fieldtype": "Data", "label": "Source Event", "read_only": 1},
+  {"fieldname": "recipient", "fieldtype": "Small Text", "label": "Recipients", "read_only": 1},
+  {"fieldname": "email_queue", "fieldtype": "Data", "label": "Email Queue ID", "read_only": 1},
+  {"fieldname": "last_error", "fieldtype": "Small Text", "label": "Last Error", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1},
+  {"role": "NGS Internal Staff", "read": 1}
+ ],
+ "engine": "InnoDB",
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

@@ -48,7 +48,7 @@
   <section class="ngs-panel" id="panel-order" role="tabpanel" aria-labelledby="tab-order" hidden>
     <div class="ngs-panel-head">
       <h2>Place an order</h2>
-      <p>Select a quote and upload the sample registration form. Provide PO details unless a PO is not available at submission.</p>
+      <p>Select a quote and an approved PO, or submit a new PO for verification.</p>
     </div>
     <form id="ngs-order-form" class="ngs-form">
       <div class="ngs-order-grid">
@@ -63,19 +63,21 @@
         </label>
         <div class="ngs-po-row">
           <div class="ngs-po-primary">
-            <label class="ngs-check ngs-order-mode">
-              <input name="po_available" type="checkbox" value="1">
-              <span>PO available</span>
-            </label>
-            <label class="ngs-po-field ngs-po-number" hidden>PO number
-              <input name="po_number">
+            <label>Purchase authorization
+              <select name="purchase_authorization"><option value="">Upload a new PO</option></select>
             </label>
           </div>
-          <label class="ngs-po-field ngs-po-file" hidden>PO file
-            <input name="po_file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt">
+          <label class="ngs-po-field ngs-po-file">PO file
+            <input name="po_file" type="file" accept=".pdf,.xml,.cxml">
+          </label>
+          <label class="ngs-po-kind">PO type
+            <select name="purchase_document_kind">
+              <option value="Standard">Standard PO</option>
+              <option value="Blanket">Blanket PO</option>
+            </select>
           </label>
         </div>
-        <p class="ngs-order-note" id="ngs-po-note">If a PO is available, provide either a PO number or a PO file.</p>
+        <p class="ngs-order-note" id="ngs-po-note">New POs must be verified before an order is created.</p>
       </div>
       <label>Order notes
         <textarea name="notes" rows="4"></textarea>
@@ -393,7 +395,7 @@ frappe.ready(() => {
 
   function escape(value) {
     const div = document.createElement('div');
-    div.textContent = value || '';
+    div.textContent = value ?? '';
     return div.innerHTML;
   }
 
@@ -870,27 +872,23 @@ frappe.ready(() => {
     };
   }
 
-  function orderItemTotal(order) {
-    return (order.items || []).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  }
-
   function orderHasUnpricedFees(order) {
     const quote = linkedQuoteForOrder(order);
     return (quote && quoteHasUnpricedFees(quote)) || (order.items || []).some(itemHasUnpricedFee);
   }
 
   function orderTotalLabel(order) {
-    if (!(order.items || []).length) {
+    if (order.total_amount == null) {
       const quote = linkedQuoteForOrder(order);
       return quote ? quoteTotalLabel(quote) : 'Pricing pending';
     }
-    const total = orderItemTotal(order);
+    const total = Number(order.total_amount);
     if (!orderHasUnpricedFees(order)) return `$${money(total)}`;
     return total > 0 ? `$${money(total)} + TBD` : 'TBD';
   }
 
   function orderTotalCaption(order) {
-    if ((order.items || []).length) return orderHasUnpricedFees(order) ? 'Priced subtotal' : 'Order total';
+    if (order.total_amount != null) return orderHasUnpricedFees(order) ? 'Priced subtotal' : 'Order total';
     return linkedQuoteForOrder(order) ? 'Quoted total' : 'Pricing';
   }
 
@@ -903,7 +901,7 @@ frappe.ready(() => {
       <div class="ngs-record-actions">
         <button type="button" class="ngs-record-action" data-quote-action="view-quote" data-quote="${escape(quote.name)}">View quote</button>
         <a class="ngs-record-action" href="${escape(quotePdfUrl(quote.name))}" target="_blank" rel="noopener" download>Quote PDF</a>
-        <span class="ngs-record-state-note">Full price details are in the linked quote.</span>
+        <span class="ngs-record-state-note">Quoted service prices are in the linked quote.</span>
       </div>
     `;
   }
@@ -1172,6 +1170,7 @@ frappe.ready(() => {
         <div class="ngs-record-detail">
           <div class="ngs-detail-grid">
             <div class="ngs-detail-field is-total"><span>${escape(orderTotalCaption(order))}</span>${escape(orderTotalLabel(order))}</div>
+            ${Number(order.customer_discount_amount) > 0 ? `<div class="ngs-detail-field"><span>Customer Discount</span>-${escape(`$${money(order.customer_discount_amount)}`)}</div>` : ''}
             <div class="ngs-detail-field"><span>Status</span>${renderStatus(status)}</div>
             <div class="ngs-detail-field"><span>Updated</span>${escape(formatDate(order.modified))}</div>
             <div class="ngs-detail-field"><span>Linked quote</span>${escape(order.quote || 'Not linked')}</div>
@@ -1179,6 +1178,15 @@ frappe.ready(() => {
             <div class="ngs-detail-field"><span>Order reference</span>${escape(order.erpnext_sales_order || 'Not assigned yet')}</div>
           </div>
           ${orderQuoteActions(order)}
+          ${order.shipments?.length ? `
+            <div class="ngs-detail-section">
+              <h4>Simulated shipments</h4>
+              <ul>${order.shipments.map((shipment) => `<li>${escape(shipment.reference)} · ${escape(shipment.direction)}
+                · ${escape(shipment.status)} ${shipment.mock_carrier ? `· ${escape(shipment.mock_carrier)} ` : ''}· <a href="${escape(shipment.label_url)}">Download mock label</a>
+                ${shipment.return_fee ? `<div>Sample Return Fee: $${escape(money(shipment.return_fee))}</div>` : ''}
+                ${shipment.shipping_charge ? `<div>${shipment.direction === 'Return' ? 'Return' : 'Inbound'} Shipping: $${escape(money(shipment.shipping_charge))}</div>` : ''}
+              </li>`).join('')}</ul>
+            </div>` : ''}
           <div class="ngs-detail-section">
             <h4>Documents</h4>
             <div class="ngs-detail-grid">
@@ -1201,35 +1209,65 @@ frappe.ready(() => {
     `;
   }
 
+  function returnOptions(choice) {
+    return [
+      ['', 'Set return preference'],
+      ['Unconfirmed', 'Unconfirmed'], ['Yes', 'Return samples'], ['No', 'Do not return'],
+    ].map(([value, label]) => `<option value="${value}"${value === choice ? ' selected' : ''}${value ? '' : ' disabled'}>${label}</option>`).join('');
+  }
+
   function projectCard(project) {
-    const sampleQc = project.sample_qc || [];
-    const sampleCount = sampleQc.length;
-    const qcCount = sampleQc.filter((sample) => sample.qc_fig).length;
-    const samples = sampleQc.length
-      ? `<div class="ngs-sample-qc">${sampleQc.map((sample) => `
+    const resultTime = (value) => value ? String(value).replace('T', ' ').slice(0, 16) : '';
+    const batches = project.batches || [];
+    const detail = batches.length ? batches.map((batch) => `
+      <section class="ngs-detail-section">
+        <h4>${escape(batch.reference || batch.name)}</h4>
+        ${batch.arrival ? `<p class="ngs-muted">Received ${escape(formatDate(batch.arrival))}</p>` : ''}
+        ${project.allow_return_intent && batch.samples.some((sample) => !sample.return_locked) ? `
+          <label>Return preference for this batch
+            <select data-return-batch aria-label="Return preference for available samples in this batch">
+              ${returnOptions('')}
+            </select>
+          </label>` : ''}
+        <div class="ngs-sample-qc">${batch.samples.map((sample) => `
           <div class="ngs-sample-qc-item">
-            <div><strong>${escape(sample.sample_name || sample.name)}</strong><div class="ngs-muted">${escape(sample.sample_wvc || sample.sample_index || '')}</div></div>
-            ${sample.qc_fig ? `<img class="ngs-qc-image" src="${escape(sample.qc_fig)}" alt="QC chart for ${escape(sample.sample_name || sample.name)}">` : '<div class="ngs-muted">No QC chart uploaded.</div>'}
-          </div>
-        `).join('')}</div>`
-      : '<p class="ngs-muted">No sample QC charts yet.</p>';
+            <strong>${escape(sample.label)}</strong>
+            ${sample.external_id && sample.external_id !== sample.label ? `<span class="ngs-muted">${escape(sample.external_id)}</span>` : ''}
+            ${project.allow_return_intent ? `<label>Return preference
+              <select data-return-sample="${escape(sample.name)}" data-return-saved="${escape(sample.return_requested || 'Unconfirmed')}"
+                aria-label="Return preference for ${escape(sample.label)}" ${sample.return_locked ? 'disabled' : ''}>
+                ${returnOptions(sample.return_requested || 'Unconfirmed')}
+              </select>
+            </label>` : ''}
+            ${sample.results.length ? `<ul>${sample.results.map((result) => `
+              <li>
+                ${escape(result.name)} · <strong>${escape(result.status)}</strong> · ${escape(resultTime(result.published_at))}
+                ${result.report ? ` · <a href="${escape(result.report)}">QC report</a>` : ''}
+                ${result.figure ? ` · <a href="${escape(result.figure)}">QC figure</a>` : ''}
+              </li>`).join('')}</ul>` : '<span class="ngs-muted">QC pending</span>'}
+            ${sample.deliverables?.length ? `<ul>${sample.deliverables.map((file) => `
+              <li><a href="${escape(file.download)}">Download deliverable: ${escape(file.reference)}</a></li>`).join('')}</ul>` : ''}
+            ${sample.return_shipment ? `<span>Return: ${escape(sample.return_shipment.status)} · ${escape(sample.return_shipment.reference)}</span>` : ''}
+          </div>`).join('')}</div>
+      </section>`).join('') : '<p class="ngs-muted">No samples registered yet.</p>';
     return `
-      <article class="ngs-record">
+      <article class="ngs-record" data-record-name="${escape(project.name)}">
         <button type="button" class="ngs-record-toggle" aria-expanded="false">
           <span class="ngs-record-main">
             <span class="ngs-record-title"><strong>${escape(project.name)}</strong><span class="ngs-status">${escape(project.class_type || '')}</span></span>
-            <span class="ngs-record-meta">${sampleCount} sample${sampleCount === 1 ? '' : 's'} · ${qcCount} QC chart${qcCount === 1 ? '' : 's'} · Updated ${escape(formatDate(project.modified))}</span>
+            <span class="ngs-record-meta">${escape(project.received)} received · ${escape(project.with_results)} with QC results${project.expected == null ? '' : ` · ${escape(project.not_received)} not yet received`}</span>
           </span>
           <span class="ngs-record-chevron">Details</span>
         </button>
         <div class="ngs-record-detail ngs-project-detail">
           <div class="ngs-detail-grid">
             <div class="ngs-detail-field"><span>Project type</span>${escape(project.class_type || '')}</div>
-            <div class="ngs-detail-field"><span>Samples</span>${sampleCount}</div>
-            <div class="ngs-detail-field"><span>QC charts</span>${qcCount}</div>
-            <div class="ngs-detail-field"><span>Updated</span>${escape(formatDate(project.modified))}</div>
+            ${project.order ? `<div class="ngs-detail-field"><span>Order</span>${escape(project.order)}</div>` : ''}
+            <div class="ngs-detail-field"><span>QC pending</span>${escape(project.pending)}</div>
+            <div class="ngs-detail-field"><span>Published library results</span>${escape(project.published_libraries)}</div>
+            ${project.expected == null ? '' : `<div class="ngs-detail-field"><span>Expected samples</span>${escape(project.expected)}</div>`}
           </div>
-          ${samples}
+          ${detail}
         </div>
       </article>
     `;
@@ -1256,6 +1294,33 @@ frappe.ready(() => {
     syncOrderMode(document.getElementById('ngs-order-form'));
   }
 
+  document.getElementById('ngs-projects').addEventListener('change', async (event) => {
+    const control = event.target.closest('[data-return-batch], [data-return-sample]');
+    if (!control || !control.value) return;
+    const section = control.closest('.ngs-detail-section');
+    const batch = !control.hasAttribute('data-return-sample');
+    const available = Array.from(section.querySelectorAll('[data-return-sample]:not(:disabled)'));
+    const targets = batch ? available : [control];
+    const interactive = [...available, ...section.querySelectorAll('[data-return-batch]')];
+    const choice = control.value;
+    try {
+      interactive.forEach((select) => { select.disabled = true; });
+      await frappe.call('ngs_hub.api.shipments.set_return_intent', {
+        project: control.closest('[data-record-name]').dataset.recordName,
+        samples: JSON.stringify(targets.map((select) => select.dataset.returnSample)),
+        choice,
+      });
+      targets.forEach((select) => { select.value = choice; select.dataset.returnSaved = choice; });
+      setAccountMessage('Return preference saved.');
+    } catch {
+      if (!batch) control.value = control.dataset.returnSaved;
+      setAccountMessage('Could not save the return preference.', true);
+    } finally {
+      interactive.forEach((select) => { select.disabled = false; });
+      if (batch) control.value = '';
+    }
+  });
+
   function activatePanel(button, focus = false) {
     setAccountMessage('');
     document.querySelectorAll('.ngs-actions [role="tab"]').forEach((item) => {
@@ -1270,9 +1335,16 @@ frappe.ready(() => {
     if (focus) button.focus();
   }
 
+  let purchaseAuthorizations = [];
+
   async function load() {
-    const response = await frappe.call('ngs_hub.api.portal.get_portal_context');
+    const params = new URLSearchParams(window.location.search);
+    const project = params.get('tab') === 'projects' ? params.get('project') : null;
+    const response = await frappe.call('ngs_hub.api.portal.get_portal_context', { project });
     render(response.message || {});
+    const authorizations = await frappe.call('ngs_hub.api.portal.get_purchase_authorizations');
+    purchaseAuthorizations = authorizations.message || [];
+    refreshPurchaseChoices(document.getElementById('ngs-order-form'));
     if (shouldApplyInitialDeepLink) {
       shouldApplyInitialDeepLink = false;
       applyPortalDeepLink();
@@ -1297,9 +1369,9 @@ frappe.ready(() => {
     activatePanel(orderTab);
     const orderForm = document.getElementById('ngs-order-form');
     const quoteSelect = document.querySelector('#ngs-order-form select[name="quote"]');
-    orderForm.elements.po_available.checked = false;
+    orderForm.elements.purchase_authorization.value = '';
     quoteSelect.value = quoteName;
-    syncOrderMode(orderForm);
+    refreshPurchaseChoices(orderForm);
     quoteSelect.focus();
     orderForm.scrollIntoView({ block: 'start', behavior: 'smooth' });
     setAccountMessage(`Quote ${quoteName} selected for order.`);
@@ -1340,6 +1412,12 @@ frappe.ready(() => {
     const quoteName = params.get('quote');
     const orderName = params.get('order');
 
+    if (tab === 'projects') {
+      activatePanel(document.getElementById('tab-projects'));
+      if (params.get('project')) openRecordByName('ngs-projects', params.get('project'));
+      return;
+    }
+
     if (tab === 'order' || orderName) {
       activatePanel(document.getElementById('tab-order'));
       if (orderName && !openRecordByName('ngs-orders', orderName)) {
@@ -1364,12 +1442,12 @@ frappe.ready(() => {
     openRecordByName('ngs-quotes', quoteName);
   }
 
-  async function uploadFile(file) {
+  async function uploadFile(file, method = 'upload_file') {
     if (!file) return null;
     const form = new FormData();
     form.append('file', file, file.name);
     form.append('is_private', '1');
-    const response = await fetch('/api/method/upload_file', {
+    const response = await fetch(`/api/method/${method}`, {
       method: 'POST',
       headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token },
       body: form,
@@ -1381,40 +1459,43 @@ frappe.ready(() => {
     return data.message.file_url;
   }
 
-  function hasPoAvailable(form) {
-    return form.elements.po_available.checked;
+  function refreshPurchaseChoices(form) {
+    const control = form.elements.purchase_authorization;
+    const previous = control.value;
+    control.replaceChildren(new Option('Upload a new PO', ''));
+    for (const po of purchaseAuthorizations) {
+      if (po.kind === 'Blanket' || po.quote === form.elements.quote.value) {
+        const scope = po.kind === 'Blanket' ? ` · ${po.services.join(', ')}` : '';
+        control.add(new Option(`${po.kind} · ${po.po_number} · $${po.available} · through ${po.valid_until}${scope}`, po.name));
+      }
+    }
+    if (Array.from(control.options).some((option) => option.value === previous)) control.value = previous;
+    syncOrderMode(form);
   }
 
   function syncOrderMode(form) {
-    const poAvailable = hasPoAvailable(form);
-    form.querySelectorAll('.ngs-po-field').forEach((field) => {
-      field.hidden = !poAvailable;
-    });
-    form.elements.po_number.disabled = !poAvailable;
-    form.elements.po_file.disabled = !poAvailable;
-    if (!poAvailable) {
-      form.elements.po_number.value = '';
-      form.elements.po_file.value = '';
-    }
-    const note = document.getElementById('ngs-po-note');
-    note.textContent = poAvailable
-      ? 'Provide either a PO number or a PO file.'
-      : 'No PO will be submitted with this order. Athenomics may request PO details later.';
+    const selected = Boolean(form.elements.purchase_authorization.value);
+    form.querySelector('.ngs-po-file').hidden = selected;
+    form.querySelector('.ngs-po-kind').hidden = selected;
+    form.elements.purchase_document_kind.disabled = selected;
+    form.elements.po_file.disabled = selected;
+    form.elements.po_file.required = !selected;
+    form.elements.sample_registration_form.required = selected;
+    if (selected) form.elements.po_file.value = '';
+    form.querySelector('button[type="submit"]').textContent = selected ? 'Create order' : 'Submit PO';
     updateOrderValidity(form);
   }
 
   function updateOrderValidity(form) {
-    const poAvailable = hasPoAvailable(form);
+    const selected = Boolean(form.elements.purchase_authorization.value);
     const quote = form.elements.quote.value;
-    const poNumber = form.elements.po_number.value.trim();
     const poFile = form.elements.po_file.files[0];
     const sampleForm = form.elements.sample_registration_form.files[0];
     const quoteMessage = quote ? '' : 'Select a quote.';
-    const poMessage = !poAvailable || poNumber || poFile ? '' : 'Provide either a PO number or a PO file.';
+    const poMessage = selected || poFile ? '' : 'Upload the original PO.';
     form.elements.quote.setCustomValidity(quoteMessage);
-    form.elements.po_number.setCustomValidity(poMessage);
     form.elements.po_file.setCustomValidity(poMessage);
-    form.elements.sample_registration_form.setCustomValidity(sampleForm ? '' : 'Upload the sample registration form.');
+    form.elements.sample_registration_form.setCustomValidity(!selected || sampleForm ? '' : 'Upload the sample registration form.');
   }
 
   function validateOrderForm(form) {
@@ -1506,11 +1587,19 @@ frappe.ready(() => {
     setSubmitting(form, true, 'Creating order...');
     try {
       const data = Object.fromEntries(new FormData(form).entries());
-      data.no_po = hasPoAvailable(form) ? 0 : 1;
-      delete data.po_available;
-      data.po_file = await uploadFile(form.elements.po_file.files[0]);
-      data.sample_registration_form = await uploadFile(form.elements.sample_registration_form.files[0]);
+      const poFile = form.elements.po_file.files[0];
+      const poUploadMethod = poFile && /\.(xml|cxml)$/i.test(poFile.name)
+        ? 'ngs_hub.api.portal.upload_purchase_xml' : 'upload_file';
+      data.po_file = data.purchase_authorization ? null : await uploadFile(poFile, poUploadMethod);
+      data.sample_registration_form = data.purchase_authorization
+        ? await uploadFile(form.elements.sample_registration_form.files[0]) : null;
       const response = await frappe.call('ngs_hub.api.portal.create_order', { payload: JSON.stringify(data) });
+      if (response.message?.status === 'PO pending verification') {
+        form.elements.po_file.value = '';
+        syncOrderMode(form);
+        setAccountMessage('PO received for verification. No order has been created.');
+        return;
+      }
       form.reset();
       syncOrderMode(form);
       await load();
@@ -1522,9 +1611,8 @@ frappe.ready(() => {
   });
 
   const orderForm = document.getElementById('ngs-order-form');
-  orderForm.elements.quote.addEventListener('change', () => syncOrderMode(orderForm));
-  orderForm.elements.po_available.addEventListener('change', () => syncOrderMode(orderForm));
-  orderForm.elements.po_number.addEventListener('input', () => updateOrderValidity(orderForm));
+  orderForm.elements.quote.addEventListener('change', () => refreshPurchaseChoices(orderForm));
+  orderForm.elements.purchase_authorization.addEventListener('change', () => syncOrderMode(orderForm));
   orderForm.elements.po_file.addEventListener('change', () => updateOrderValidity(orderForm));
   orderForm.elements.sample_registration_form.addEventListener('change', () => updateOrderValidity(orderForm));
   syncOrderMode(orderForm);

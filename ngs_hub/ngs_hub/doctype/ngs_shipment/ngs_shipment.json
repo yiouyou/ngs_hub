@@ -1,0 +1,44 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Shipment",
+ "module": "NGS Hub",
+ "field_order": [
+  "reference", "order", "customer", "direction", "status", "sample_ids", "return_sample_keys", "mock_carrier",
+  "tracking_number", "terms_confirmed", "payer", "allow_freight", "allow_return_fee", "allow_carrier_fallback", "estimated_cost", "terms_reason",
+  "approved_by", "approved_at", "actual_cost", "shipping_charge", "return_fee", "dispatched_by",
+  "dispatched_at"
+ ],
+ "fields": [
+  {"fieldname": "reference", "fieldtype": "Data", "label": "Shipment Reference", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "order", "fieldtype": "Link", "label": "NGS Order", "options": "NGS Order", "read_only": 1, "search_index": 1, "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "NGS Customer", "options": "NGS Customer", "read_only": 1},
+  {"fieldname": "direction", "fieldtype": "Select", "label": "Direction", "options": "Inbound\nReturn", "read_only": 1},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending Terms\nReady for Label\nLabel Ready\nDispatched\nVoided", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "sample_ids", "fieldtype": "Long Text", "label": "Return Samples", "read_only": 1},
+  {"fieldname": "return_sample_keys", "fieldtype": "Long Text", "label": "Stable Return Sample Keys", "read_only": 1, "hidden": 1},
+  {"fieldname": "mock_carrier", "fieldtype": "Data", "label": "Simulated Carrier", "read_only": 1},
+  {"fieldname": "tracking_number", "fieldtype": "Data", "label": "Simulated Tracking Number", "read_only": 1},
+  {"fieldname": "terms_confirmed", "fieldtype": "Check", "label": "PO Terms Confirmed", "read_only": 1},
+  {"fieldname": "payer", "fieldtype": "Select", "label": "Carrier Payer", "options": "\nCompany\nCustomer\nThird party", "read_only": 1},
+  {"fieldname": "allow_freight", "fieldtype": "Check", "label": "PO Authorizes Charging Freight", "read_only": 1},
+  {"fieldname": "allow_return_fee", "fieldtype": "Check", "label": "PO Authorizes Sample Return Fee", "read_only": 1},
+  {"fieldname": "allow_carrier_fallback", "fieldtype": "Check", "label": "FedEx Fallback Approved", "default": "0", "read_only": 1},
+  {"fieldname": "estimated_cost", "fieldtype": "Currency", "label": "Estimated Carrier Cost", "options": "USD", "read_only": 1},
+  {"fieldname": "terms_reason", "fieldtype": "Small Text", "label": "PO Terms Decision", "read_only": 1},
+  {"fieldname": "approved_by", "fieldtype": "Link", "label": "Terms Approved By", "options": "User", "read_only": 1},
+  {"fieldname": "approved_at", "fieldtype": "Datetime", "label": "Terms Approved At", "read_only": 1},
+  {"fieldname": "actual_cost", "fieldtype": "Currency", "label": "Actual Carrier Cost", "options": "USD", "read_only": 1},
+  {"fieldname": "shipping_charge", "fieldtype": "Currency", "label": "Order Shipping Charge", "options": "USD", "read_only": 1},
+  {"fieldname": "return_fee", "fieldtype": "Currency", "label": "Order Sample Return Fee", "options": "USD", "read_only": 1},
+  {"fieldname": "dispatched_by", "fieldtype": "Link", "label": "Dispatched By", "options": "User", "read_only": 1},
+  {"fieldname": "dispatched_at", "fieldtype": "Datetime", "label": "Dispatched At", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "NGS Internal Staff", "read": 1},
+  {"role": "System Manager", "read": 1}
+ ],
+ "engine": "InnoDB",
+ "title_field": "reference",
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

@@ -11,8 +11,29 @@ after_install = "ngs_hub.install.ensure_ngs_defaults"
 after_migrate = "ngs_hub.install.ensure_ngs_defaults"
 
 extend_doctype_class = {
-	"Email Queue": ["ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin"],
-	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin"],
+	"Email Queue": [
+		"ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin",
+		"ngs_hub.api.qc_notifications.QCEmailQueueGuardMixin",
+		"ngs_hub.api.finance_notices.FinanceEmailQueueGuardMixin",
+	],
+	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin", "ngs_hub.api.lims_files.DeliverableFileGuardMixin"],
+}
+
+doc_events = {
+	"File": {"after_insert": "ngs_hub.api.purchase_authorization.queue_purchase_attachment"},
+	"Sales Order": {"before_validate": "ngs_hub.api.erpnext_sync.restore_ngs_sales_order_discount"},
+	"NGS Order": {
+		"on_update": "ngs_hub.api.order_value_events.record_order_value",
+		"on_cancel": "ngs_hub.api.order_value_events.record_order_value",
+	},
+}
+
+scheduler_events = {
+	"cron": {"*/5 * * * *": [
+		"ngs_hub.api.qc_notifications.queue_pending_notices",
+		"ngs_hub.api.prepayments.apply_verified_prepayments",
+		"ngs_hub.api.finance_notices.queue_finance_notices",
+	]},
 }
 
 fixtures = [
@@ -106,7 +127,7 @@ add_to_apps_screen = [
 
 # include js, css files in header of web template
 web_include_css = "/assets/ngs_hub/css/portal.css?v=20260620d"
-web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620d"
+web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620e"
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "ngs_hub/public/scss/website"
@@ -123,6 +144,10 @@ web_include_js = "/assets/ngs_hub/js/portal.js?v=20260620d"
 doctype_js = {
 	"NGS Quote": "public/js/desk_item_details.js",
 	"NGS Order": "public/js/desk_item_details.js",
+	"NGS DNAseq Library Construction": "public/js/publish_library_qc.js",
+	"NGS RNAseq Library Construction": "public/js/publish_library_qc.js",
+	"NGS SingleCell Library Construction": "public/js/publish_library_qc.js",
+	"NGS Meta Library Construction": "public/js/publish_library_qc.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}

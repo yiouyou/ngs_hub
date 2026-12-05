@@ -1,0 +1,20 @@
+{
+ "doctype": "DocType",
+ "name": "NGS Prepayment Policy",
+ "module": "NGS Hub",
+ "autoname": "field:customer",
+ "field_order": ["customer", "enabled", "auto_apply", "minimum_balance", "low_active", "low_cycle"],
+ "fields": [
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "NGS Customer", "reqd": 1, "unique": 1, "in_list_view": 1},
+  {"fieldname": "enabled", "fieldtype": "Check", "label": "Prepayment Agreement", "in_list_view": 1},
+  {"fieldname": "auto_apply", "fieldtype": "Check", "label": "Automatically Apply Verified Prepayments"},
+  {"fieldname": "minimum_balance", "fieldtype": "Currency", "label": "Minimum Balance (USD)", "non_negative": 1},
+  {"fieldname": "low_active", "fieldtype": "Check", "label": "Low Balance Reminder Active", "read_only": 1},
+  {"fieldname": "low_cycle", "fieldtype": "Int", "label": "Low Balance Cycle", "read_only": 1, "hidden": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1},
+  {"role": "NGS Internal Staff", "read": 1}
+ ],
+ "engine": "InnoDB"
+}

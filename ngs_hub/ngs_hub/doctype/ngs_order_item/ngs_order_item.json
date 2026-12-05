@@ -27,6 +27,7 @@
   "override_unit_price",
   "details_snapshot_version",
   "is_processing_fee",
+  "shipment_charge_ref",
   "unit_price",
   "amount",
   "notes",
@@ -162,6 +163,14 @@
    "fieldname": "is_processing_fee",
    "fieldtype": "Check",
    "label": "Processing Fee",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "shipment_charge_ref",
+   "fieldtype": "Link",
+   "label": "Shipment Charge Reference",
+   "options": "NGS Shipment",
    "read_only": 1,
    "hidden": 1
   },

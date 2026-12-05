@@ -3,14 +3,17 @@ import json
 import frappe
 import pdfkit
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.rate_limiter import rate_limit
-from frappe.utils import add_days, escape_html, flt, formatdate, get_url, getdate, validate_email_address
+from frappe.utils import add_days, cint, escape_html, flt, formatdate, get_url, getdate, validate_email_address
 from frappe.utils.password import update_password
 
 from ngs_hub.api.crm_sync import sync_ngs_customer_to_crm
 from ngs_hub.api.customer_profile import normalize_invoice_email_address
 from ngs_hub.api.frappe_crm_sync import sync_ngs_customer_to_frappe_crm
+from ngs_hub.api.order_pricing import customer_discount, order_total
 from ngs_hub.api.pricing_snapshot import get_recorded_breakdown
+from ngs_hub.api.purchase_authorization import money as po_money
 from ngs_hub.api.sequencing_pricing import SMALL_FRAGMENT_DNA, catalog_price
 from ngs_hub.api.user_roles import ensure_ngs_external_customer_user
 from ngs_hub.ngs_hub.doctype.ngs_quote.ngs_quote import (
@@ -213,6 +216,8 @@ def portal_email_html(greeting_name, title, intro, summary_rows=None, cta_url=No
 
 
 def send_order_account_email(customer_name, subject, message, reference_doctype=None, reference_name=None, attachments=None):
+	if cint(frappe.conf.get("mute_emails")):
+		return
 	customer = frappe.get_cached_doc("NGS Customer", customer_name)
 	if not customer.email:
 		frappe.logger("ngs_hub.email").warning(
@@ -479,7 +484,7 @@ def order_pdf_context(order):
 	items = order_pdf_items(order)
 	quote_doc = frappe.get_doc("NGS Quote", order.quote) if order.get("quote") and frappe.db.exists("NGS Quote", order.quote) else None
 	has_unpriced_fees = bool(quote_doc and quote_doc.get("missing_info")) or any(item.get("has_unpriced_fee") for item in items)
-	total_amount = sum(flt(item.get("amount")) for item in items)
+	total_amount = order_total(order)
 	return {
 		"order": order,
 		"quote": quote_doc,
@@ -489,6 +494,7 @@ def order_pdf_context(order):
 		"created_date": formatdate(created, "mm.dd.yyyy"),
 		"money": money,
 		"total_amount": total_amount,
+		"customer_discount_amount": customer_discount(order),
 		"has_unpriced_fees": has_unpriced_fees,
 		"requires_manual_pricing": requires_manual_pricing,
 		"item_has_unpriced_fee": item_has_unpriced_fee,
@@ -561,25 +567,6 @@ def download_order_pdf(order):
 	frappe.local.response.type = "download"
 
 
-def attach_project_sample_qc(projects):
-	if not projects:
-		return projects
-	project_names = [project.name for project in projects]
-	samples = frappe.get_all(
-		"NGS Sample Info",
-		filters={"project": ["in", project_names]},
-		fields=["name", "project", "sample_name", "sample_index", "sample_wvc", "qc_fig", "modified"],
-		order_by="idx asc, creation asc",
-		limit=200,
-	)
-	samples_by_project = {}
-	for sample in samples:
-		samples_by_project.setdefault(sample.project, []).append(sample)
-	for project in projects:
-		project["sample_qc"] = samples_by_project.get(project.name, [])
-	return projects
-
-
 def attach_quote_items(quotes):
 	if not quotes:
 		return quotes
@@ -633,6 +620,10 @@ def attach_order_items(orders):
 	if not orders:
 		return orders
 	order_names = [order.name for order in orders]
+	line = frappe.qb.DocType("NGS Order Item")
+	amounts = (frappe.qb.from_(line).select(line.parent, Sum(line.amount).as_("gross"))
+		.where(line.parent.isin(order_names)).groupby(line.parent).run(as_dict=True))
+	gross_by_order = {row.parent: row.gross for row in amounts}
 	items = frappe.get_all(
 		"NGS Order Item",
 		filters={"parent": ["in", order_names]},
@@ -683,6 +674,8 @@ def attach_order_items(orders):
 
 	for order in orders:
 		order["items"] = items_by_order.get(order.name, [])
+		if order.name in gross_by_order:
+			order["total_amount"] = float(po_money(gross_by_order[order.name]) - customer_discount(order))
 		quote_summary = quote_summary_by_name.get(order.get("quote"))
 		if quote_summary:
 			order["quote_status"] = quote_summary.status
@@ -741,7 +734,10 @@ def create_ngs_user_account(payload):
 
 
 @frappe.whitelist()
-def get_portal_context():
+def get_portal_context(project=None):
+	from ngs_hub.api.project_qc import customer_projects
+	from ngs_hub.api.shipments import decorate_customer_portal
+
 	customer = get_current_customer()
 	data = {"customer": None, "quotes": [], "orders": [], "projects": [], "services": []}
 	if customer:
@@ -772,19 +768,15 @@ def get_portal_context():
 				"po_file",
 				"sample_registration_form",
 				"erpnext_sales_order",
+				"customer_discount_amount",
 				"notes",
 				"modified",
 			],
 			order_by="modified desc",
 			limit=20,
 		))
-		data["projects"] = attach_project_sample_qc(frappe.get_all(
-			"NGS Project",
-			filters={"customer": customer},
-			fields=["name", "class_type", "modified"],
-			order_by="modified desc",
-			limit=20,
-		))
+		data["projects"] = customer_projects(customer, project)
+		decorate_customer_portal(customer, data["orders"], data["projects"])
 	data["services"] = frappe.get_all(
 		"NGS Service Catalog",
 		filters={"enabled": 1},
@@ -959,34 +951,97 @@ def cancel_quote(quote):
 	return {"name": quote_doc.name, "status": quote_doc.status}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_order(payload):
+	from ngs_hub.api.purchase_authorization import checked_private_file, stage_uploaded_po
 	customer = get_current_customer()
 	if not customer:
 		frappe.throw(_("No NGS Customer is linked to this user yet. Please contact Athenomics."))
 	payload = _loads(payload)
 	if not payload.get("quote"):
 		frappe.throw(_("Select a quote before placing an order."))
+	quote_row = frappe.db.get_value("NGS Quote", payload.get("quote"),
+		["customer", "order"], as_dict=True, for_update=True)
+	if not quote_row or quote_row.customer != customer:
+		frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
+	if quote_row.order:
+		validate_customer_order(quote_row.order, customer)
+		return {"name": quote_row.order, "status": frappe.db.get_value("NGS Order", quote_row.order, "status")}
 	quote = validate_customer_quote(payload.get("quote"), customer, require_orderable=True)
-	no_po = truthy(payload.get("no_po"))
-	validate_order_documents(
-		payload.get("po_number"),
-		payload.get("po_file"),
-		payload.get("sample_registration_form"),
-		require_po=not no_po,
-	)
+	if truthy(payload.get("no_po")):
+		frappe.throw(_("An approved purchase authorization is required."))
+	authorization = payload.get("purchase_authorization")
+	po_file = payload.get("po_file")
+	if authorization and po_file:
+		frappe.throw(_("Select an approved PO or upload a new PO, not both."))
+	if not authorization:
+		if not po_file:
+			frappe.throw(_("Select an approved PO or upload the original PO."))
+		request = stage_uploaded_po(customer, quote, po_file, payload.get("purchase_document_kind") or "Standard")
+		return {"status": "PO pending verification", "authorization": request}
+	sample_file = checked_private_file(payload.get("sample_registration_form"))
+	return place_authorized_order(quote, customer, authorization, payload.get("sample_registration_form"),
+		sample_file, notes=payload.get("notes"))
+
+
+def place_authorized_order(quote, customer, authorization, sample_url, sample_file, notes=None):
+	quote_row = frappe.db.get_value("NGS Quote", quote, ["customer", "order"], as_dict=True, for_update=True)
+	if not quote_row or quote_row.customer != customer:
+		frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
+	if quote_row.order:
+		order = frappe.db.get_value("NGS Order", quote_row.order,
+			["customer", "purchase_authorization", "status"], as_dict=True)
+		if not order or order.customer != customer or order.purchase_authorization != authorization:
+			frappe.throw(_("This quote has already been converted under a different purchase authorization."))
+		return {"name": quote_row.order, "status": order.status}
+	validate_customer_quote(quote, customer, require_orderable=True)
 	order = frappe.get_doc({
 		"doctype": "NGS Order",
 		"customer": customer,
 		"quote": quote,
 		"status": "Submitted",
-		"po_number": payload.get("po_number"),
-		"no_po_available": no_po,
-		"po_file": payload.get("po_file"),
-		"sample_registration_form": payload.get("sample_registration_form"),
-		"notes": payload.get("notes"),
+		"purchase_authorization": authorization,
+		"sample_registration_form": sample_url,
+		"notes": notes,
 	})
+	file = frappe.get_doc("File", sample_file) if sample_file else None
+	if file and file.attached_to_doctype == "Communication":
+		order.flags.sample_registration_source_id = file.name
+	else:
+		order.flags.sample_registration_file_id = sample_file
 	# Customer orders must inherit the validated quote, not a second, possibly incomplete item payload.
 	order.insert(ignore_permissions=True)
 	notify_order_created(order)
 	return {"name": order.name, "status": order.status}
+
+
+@frappe.whitelist()
+def get_purchase_authorizations():
+	from ngs_hub.api.purchase_authorization import available_authorizations
+
+	customer = get_current_customer()
+	return available_authorizations(customer) if customer else []
+
+
+@frappe.whitelist(methods=["POST"])
+def upload_purchase_xml():
+	from werkzeug.utils import secure_filename
+
+	from ngs_hub.api.procurement_mail import MAX_ATTACHMENT, parse_attachment
+
+	if not get_current_customer():
+		frappe.throw(_("A customer account is required."), frappe.PermissionError)
+	upload = frappe.request.files.get("file")
+	filename = secure_filename(upload.filename or "") if upload else ""
+	if not filename.lower().endswith((".xml", ".cxml")):
+		frappe.throw(_("Upload a cXML purchase order."))
+	content = upload.stream.read(MAX_ATTACHMENT + 1)
+	try:
+		terms = parse_attachment(filename, content)
+	except ValueError:
+		frappe.throw(_("The file is not a readable cXML purchase order."))
+	if not terms.get("is_po") or not terms.get("po"):
+		frappe.throw(_("The file must contain a purchase order number."))
+	file = frappe.get_doc({"doctype": "File", "file_name": filename, "content": content,
+		"is_private": 1}).insert(ignore_permissions=True)
+	return {"file_url": file.file_url}

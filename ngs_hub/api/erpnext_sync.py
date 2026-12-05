@@ -5,6 +5,8 @@ from frappe import _
 from frappe.utils import add_days, today
 
 from ngs_hub.api.crm_sync import sync_ngs_customer_to_crm
+from ngs_hub.api.order_pricing import customer_discount, order_total
+from ngs_hub.api.sequencing_pricing import decimal_value
 
 DEFAULT_ITEM_CODE = "NGS_CUSTOM_PROJECT"
 DEFAULT_ITEM_NAME = "NGS Custom Project"
@@ -175,13 +177,46 @@ def sync_ngs_order_to_sales_order(order_doc):
 	for order_item in order_doc.get("items", []):
 		sales_order.append("items", build_sales_order_item(order_item, sales_order.delivery_date))
 
+	discount = customer_discount(order_doc)
+	previous = order_doc.get_doc_before_save()
+	if discount or (previous and customer_discount(previous)):
+		_set_sales_order_discount(sales_order, discount)
 	sales_order.flags.ignore_permissions = True
 	with _erpnext_sync_user(order_doc, "NGS Order"):
 		sales_order.save()
+	if discount or (previous and customer_discount(previous)):
+		_validate_discounted_sales_order(sales_order, order_doc)
 	mirror_order_attachments(order_doc, sales_order)
 	order_doc.set("erpnext_sales_order", sales_order.name)
 	order_doc.db_set("erpnext_sales_order", sales_order.name, update_modified=False)
 	return sales_order.name
+
+
+def _set_sales_order_discount(sales_order, discount):
+	sales_order.apply_discount_on = "Grand Total"
+	sales_order.additional_discount_percentage = 0
+	sales_order.discount_amount = float(discount)
+	# ERPNext otherwise reallocates the header discount into every row, including freight.
+	sales_order.is_cash_or_non_trade_discount = bool(discount)
+
+
+def restore_ngs_sales_order_discount(sales_order, method=None):
+	"""Restore the non-stored ERPNext calculation flag on later Desk saves."""
+	if sales_order.is_new() or sales_order.docstatus != 0 or getattr(frappe.local, "ngs_erpnext_sync_actor", None):
+		return
+	source = frappe.db.get_value("NGS Order", {"erpnext_sales_order": sales_order.name}, ["name", "customer_discount_amount"],
+		as_dict=True)
+	if source and (discount := customer_discount(source)):
+		_set_sales_order_discount(sales_order, discount)
+
+
+def _validate_discounted_sales_order(sales_order, order_doc):
+	if (sales_order.currency != "USD"
+		or decimal_value(sales_order.grand_total).quantize(decimal_value("0.01")) != order_total(order_doc)):
+		frappe.throw(_("ERPNext could not match the discounted NGS order total. The adjustment was not saved."))
+	for source, row in zip(order_doc.items, sales_order.items, strict=True):
+		if source.get("shipment_charge_ref") and decimal_value(row.net_amount) != decimal_value(source.amount):
+			frappe.throw(_("ERPNext could not preserve a shipment charge. The adjustment was not saved."))
 
 
 def get_or_create_erp_customer(quote_doc):

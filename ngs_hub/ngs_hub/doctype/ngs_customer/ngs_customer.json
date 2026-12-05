@@ -16,6 +16,10 @@
   "invoice_email_address",
   "billing_category",
   "billing_address",
+  "invoice_delivery_method",
+  "customer_portal_url",
+  "portal_submission_rules",
+  "account_owner",
   "address",
   "adress",
   "lab_group_name",
@@ -66,6 +70,34 @@
    "fieldname": "billing_address",
    "fieldtype": "Small Text",
    "label": "Billing Address",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "invoice_delivery_method",
+   "fieldtype": "Select",
+   "label": "Invoice Delivery Method",
+   "options": "Email\nPortal\nBoth",
+   "default": "Email",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "customer_portal_url",
+   "fieldtype": "Data",
+   "label": "Customer Portal URL",
+   "options": "URL",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "portal_submission_rules",
+   "fieldtype": "Small Text",
+   "label": "Portal Submission Rules",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "account_owner",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Account Owner",
    "allow_on_submit": 1
   },
   {

@@ -1,0 +1,36 @@
+{
+ "doctype": "DocType",
+ "name": "NGS QC Notification",
+ "module": "NGS Hub",
+ "field_order": [
+  "status",
+  "library_type",
+  "library_name",
+  "customer",
+  "project",
+  "sample_transfer",
+  "sample_info",
+  "recipient",
+  "email_queue",
+  "last_error"
+ ],
+ "fields": [
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending\nQueued\nSkipped", "default": "Pending", "read_only": 1, "in_list_view": 1, "search_index": 1},
+  {"fieldname": "library_type", "fieldtype": "Select", "label": "Library Type", "options": "dna\nrna\nsinglecell\nmeta", "read_only": 1, "reqd": 1},
+  {"fieldname": "library_name", "fieldtype": "Data", "label": "Library", "read_only": 1, "reqd": 1, "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "NGS Customer", "read_only": 1, "reqd": 1, "in_list_view": 1},
+  {"fieldname": "project", "fieldtype": "Link", "label": "Project", "options": "NGS Project", "read_only": 1, "reqd": 1},
+  {"fieldname": "sample_transfer", "fieldtype": "Link", "label": "Sample Transfer", "options": "NGS Sample Transfer", "read_only": 1, "reqd": 1},
+  {"fieldname": "sample_info", "fieldtype": "Link", "label": "Sample", "options": "NGS Sample Info", "read_only": 1, "reqd": 1},
+  {"fieldname": "recipient", "fieldtype": "Data", "label": "Recipient", "options": "Email", "read_only": 1},
+  {"fieldname": "email_queue", "fieldtype": "Data", "label": "Email Queue ID", "read_only": 1},
+  {"fieldname": "last_error", "fieldtype": "Small Text", "label": "Last Error", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1}
+ ],
+ "engine": "InnoDB",
+ "title_field": "library_name",
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}
