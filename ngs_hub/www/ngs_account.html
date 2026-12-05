@@ -1182,7 +1182,7 @@ frappe.ready(() => {
             <div class="ngs-detail-section">
               <h4>Simulated shipments</h4>
               <ul>${order.shipments.map((shipment) => `<li>${escape(shipment.reference)} · ${escape(shipment.direction)}
-                · ${escape(shipment.status)} · <a href="${escape(shipment.label_url)}">Download mock label</a>
+                · ${escape(shipment.status)} ${shipment.mock_carrier ? `· ${escape(shipment.mock_carrier)} ` : ''}· <a href="${escape(shipment.label_url)}">Download mock label</a>
                 ${shipment.return_fee ? `<div>Sample Return Fee: $${escape(money(shipment.return_fee))}</div>` : ''}
                 ${shipment.shipping_charge ? `<div>${shipment.direction === 'Return' ? 'Return' : 'Inbound'} Shipping: $${escape(money(shipment.shipping_charge))}</div>` : ''}
               </li>`).join('')}</ul>

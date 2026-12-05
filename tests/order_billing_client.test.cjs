@@ -13,12 +13,15 @@ function setup(roles = ['NGS Internal Staff'], state = {}) {
     ui: {form: {on: (name, value) => { handlers[name] = value; }}, Dialog: function(options) {
       Object.assign(this, options); this.show = () => {}; this.hide = () => { this.hidden = true; };
       this.get_primary_btn = () => ({prop: (_key, value) => { this.disabled = value; }});
+      this.get_secondary_btn = () => ({prop() {}});
+      this.$wrapper = {one() {}};
       dialogs.push(this);
     }},
     msgprint: value => messages.push(value), show_alert: value => messages.push(value), set_route: (...args) => routes.push(args),
     call: options => { calls.push(options); return new Promise((yes, no) => { resolve = yes; reject = no; }); },
   };
-  vm.runInNewContext(source, {frappe, __: text => text, console, Promise, setTimeout, clearTimeout});
+  const sandbox = {frappe, __: text => text, console, Promise, setTimeout, clearTimeout};
+  vm.runInNewContext(source, sandbox);
   const frm = {doc: {name: 'ORDER-TEST', docstatus: 0, status: 'Draft', customer: 'CUST', items: [
     {name: 'ROW1', description: 'Sequencing', quantity: 2, unit_price: 208},
     {name: 'ROW2', project_type: 'WGS', quantity: 1, unit_price: 399},
@@ -27,9 +30,24 @@ function setup(roles = ['NGS Internal Staff'], state = {}) {
   Object.assign(frm.doc, state);
   handlers['NGS Order'].refresh(frm);
   return {frappe, frm, buttons, calls, routes, messages, dialogs,
+    shipment_terms: row => sandbox.show_mock_shipment_terms(frm, frm.doc.name, row),
     button: label => buttons.find(item => item.label === label),
     succeed: value => resolve({message: value}), fail: error => reject(error)};
 }
+
+test('FedEx fallback is opt-in and submitted for the selected shipment only', async () => {
+  const env = setup();
+  env.shipment_terms({name: 'SHP-TEST', direction: 'Inbound', status: 'Pending Terms'});
+  const dialog = env.dialogs[0];
+  assert.equal(dialog.fields.find(field => field.fieldname === 'allow_carrier_fallback').default, 0);
+  const pending = dialog.primary_action({payer: 'Company', allow_freight: 1,
+    allow_carrier_fallback: 1, estimated_cost: 40, reason: 'Authorized for this synthetic shipment'});
+  assert.equal(env.calls[0].method, 'ngs_hub.api.shipments.confirm_terms');
+  assert.equal(env.calls[0].type, 'POST');
+  assert.equal(env.calls[0].args.shipment, 'SHP-TEST');
+  assert.equal(env.calls[0].args.allow_carrier_fallback, 1);
+  env.succeed({}); await pending;
+});
 
 test('billing controls are internal-only and cancelled orders cannot generate invoices', () => {
   const external = setup(['NGS External Customer']);

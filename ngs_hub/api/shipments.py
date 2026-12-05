@@ -25,8 +25,10 @@ READY = "Ready for Label"
 LABELED = "Label Ready"
 DISPATCHED = "Dispatched"
 VOIDED = "Voided"
-DETAILS = ["name", "order", "customer", "reference", "direction", "status", "tracking_number", "payer",
-	"allow_freight", "allow_return_fee", "estimated_cost", "actual_cost", "return_fee", "shipping_charge",
+MOCK_CARRIERS = {"UPS": "MOCK-", "FedEx": "MOCK-FDX-"}
+UNAVAILABLE_CARRIERS = "ngs_mock_unavailable_carriers"
+DETAILS = ["name", "order", "customer", "reference", "direction", "status", "mock_carrier", "tracking_number", "payer",
+	"allow_freight", "allow_return_fee", "allow_carrier_fallback", "estimated_cost", "actual_cost", "return_fee", "shipping_charge",
 	"terms_confirmed", "dispatched_at"]
 
 
@@ -38,6 +40,20 @@ def _mock_enabled():
 def _require_mock():
 	if not _mock_enabled():
 		frappe.throw(_("Mock shipments require an enabled, muted local site."), frappe.PermissionError)
+
+
+def _select_mock_carrier(allow_fallback):
+	unavailable = frappe.conf.get(UNAVAILABLE_CARRIERS, [])
+	if not isinstance(unavailable, list) or any(
+			not isinstance(name, str) or name not in MOCK_CARRIERS for name in unavailable):
+		frappe.throw(_("Invalid mock carrier availability. Use a list containing UPS or FedEx."))
+	if "UPS" not in unavailable:
+		return "UPS", MOCK_CARRIERS["UPS"]
+	if not allow_fallback:
+		frappe.throw(_("Simulated UPS is unavailable and carrier substitution was not approved for this shipment."))
+	if "FedEx" not in unavailable:
+		return "FedEx", MOCK_CARRIERS["FedEx"]
+	frappe.throw(_("Both simulated carriers are unavailable. No label was created."))
 
 
 def _active_order(order, *, allow_completed=False):
@@ -92,9 +108,11 @@ def _assert_return_samples(order, names, *, excluding=None):
 
 def _public_fields(row):
 	fields = {key: row.get(key) for key in DETAILS}
+	if not fields["tracking_number"]:
+		fields["mock_carrier"] = None
 	for key in ("estimated_cost", "actual_cost", "return_fee", "shipping_charge"):
 		fields[key] = float(money(fields[key]))
-	for key in ("terms_confirmed", "allow_freight", "allow_return_fee"):
+	for key in ("terms_confirmed", "allow_freight", "allow_return_fee", "allow_carrier_fallback"):
 		fields[key] = cint(fields[key])
 	fields["label_url"] = None
 	if row.status in (LABELED, DISPATCHED):
@@ -120,7 +138,7 @@ def decorate_customer_portal(customer, orders, projects):
 		if row.status in (LABELED, DISPATCHED):
 			summary = _public_fields(row)
 			visible[row.order].append({name: summary[name] for name in (
-				"reference", "direction", "status", "tracking_number", "label_url", "return_fee", "shipping_charge")})
+				"reference", "direction", "status", "mock_carrier", "tracking_number", "label_url", "return_fee", "shipping_charge")})
 	for order in orders:
 		order.shipments = visible[order.name]
 	for project in projects:
@@ -181,7 +199,7 @@ def create_shipment(order_name, reference, direction, samples=None):
 		_assert_return_samples(order, names)
 	row = frappe.get_doc({"doctype": SHIPMENT, "order": order.name, "customer": order.customer,
 		"reference": ref, "direction": direction, "status": PENDING,
-		"sample_ids": json.dumps(names), "mock_carrier": "UPS (simulation)"}).insert(ignore_permissions=True, set_name=key)
+		"sample_ids": json.dumps(names)}).insert(ignore_permissions=True, set_name=key)
 	return _public_fields(row)
 
 
@@ -192,18 +210,20 @@ def _bool(value):
 
 
 @frappe.whitelist(methods=["POST"])
-def confirm_terms(shipment, payer, allow_freight, estimated_cost, reason, allow_return_fee=0):
+def confirm_terms(shipment, payer, allow_freight, estimated_cost, reason, allow_return_fee=0, allow_carrier_fallback=0):
 	order, row = _for_staff(shipment)
 	_active_order(order, allow_completed=True)
 	_verify_po(order, allow_completed=True)
 	if row.status not in (PENDING, READY):
 		frappe.throw(_("Terms cannot change after issuing a label. Void it first."))
 	freight, return_fee = _bool(allow_freight), _bool(allow_return_fee)
+	fallback = _bool(allow_carrier_fallback)
 	if (payer not in ("Company", "Customer", "Third party") or (payer != "Company" and freight)
 			or (row.direction == "Return") != bool(return_fee)):
 		frappe.throw(_("Confirm the payer and the applicable PO freight and return fee authorizations."))
 	reason = _text(reason, _("PO terms decision"), 1000)
 	row.db_set({"status": READY, "payer": payer, "allow_freight": freight, "allow_return_fee": return_fee,
+		"allow_carrier_fallback": fallback,
 		"terms_confirmed": 1, "estimated_cost": float(money(estimated_cost)), "terms_reason": reason,
 		"approved_by": frappe.session.user, "approved_at": now_datetime()})
 	return _public_fields(row)
@@ -218,7 +238,9 @@ def issue_label(shipment):
 	if row.status != READY or not row.terms_confirmed:
 		frappe.throw(_("Confirm this shipment's PO terms before issuing a label."))
 	_verify_po(order, allow_completed=True)
-	row.db_set({"status": LABELED, "tracking_number": "MOCK-" + row.name[4:20].upper()})
+	carrier, prefix = _select_mock_carrier(row.allow_carrier_fallback)
+	row.db_set({"status": LABELED, "mock_carrier": f"{carrier} (simulation)",
+		"tracking_number": prefix + row.name[4:20].upper()})
 	return _public_fields(row)
 
 

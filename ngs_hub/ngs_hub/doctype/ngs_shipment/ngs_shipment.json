@@ -4,7 +4,7 @@
  "module": "NGS Hub",
  "field_order": [
   "reference", "order", "customer", "direction", "status", "sample_ids", "mock_carrier",
-  "tracking_number", "terms_confirmed", "payer", "allow_freight", "allow_return_fee", "estimated_cost", "terms_reason",
+  "tracking_number", "terms_confirmed", "payer", "allow_freight", "allow_return_fee", "allow_carrier_fallback", "estimated_cost", "terms_reason",
   "approved_by", "approved_at", "actual_cost", "shipping_charge", "return_fee", "dispatched_by",
   "dispatched_at"
  ],
@@ -21,6 +21,7 @@
   {"fieldname": "payer", "fieldtype": "Select", "label": "Carrier Payer", "options": "\nCompany\nCustomer\nThird party", "read_only": 1},
   {"fieldname": "allow_freight", "fieldtype": "Check", "label": "PO Authorizes Charging Freight", "read_only": 1},
   {"fieldname": "allow_return_fee", "fieldtype": "Check", "label": "PO Authorizes Sample Return Fee", "read_only": 1},
+  {"fieldname": "allow_carrier_fallback", "fieldtype": "Check", "label": "FedEx Fallback Approved", "default": "0", "read_only": 1},
   {"fieldname": "estimated_cost", "fieldtype": "Currency", "label": "Estimated Carrier Cost", "options": "USD", "read_only": 1},
   {"fieldname": "terms_reason", "fieldtype": "Small Text", "label": "PO Terms Decision", "read_only": 1},
   {"fieldname": "approved_by", "fieldtype": "Link", "label": "Terms Approved By", "options": "User", "read_only": 1},

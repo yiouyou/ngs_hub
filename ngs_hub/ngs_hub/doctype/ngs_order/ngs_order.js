@@ -191,9 +191,11 @@ function show_mock_shipments(frm, order_name, {shipments = [], returnable_sample
 			const fields = [
 				[__("Payer"), row.payer],
 				[__("Freight authorized"), yes_no(row.allow_freight)],
+				[__("FedEx fallback approved"), yes_no(row.allow_carrier_fallback)],
 				[__("Estimated carrier cost"), row.estimated_cost],
 				[__("Actual carrier cost"), row.actual_cost],
 				[__("Shipping charge"), row.shipping_charge],
+				[__("Simulated Carrier"), row.mock_carrier],
 				[__("Tracking number"), row.tracking_number],
 			];
 			if (row.direction === "Return") {
@@ -348,17 +350,20 @@ function show_mock_shipment_terms(frm, order_name, row) {
 			default: mock_shipment_checked(row.allow_freight) ? 1 : 0},
 		...(returning ? [{fieldname: "allow_return_fee", fieldtype: "Check", label: __("PO authorizes the return fee"),
 			default: mock_shipment_checked(row.allow_return_fee) ? 1 : 0}] : []),
+		{fieldname: "allow_carrier_fallback", fieldtype: "Check", label: __("Allow simulated FedEx fallback"),
+			default: mock_shipment_checked(row.allow_carrier_fallback) ? 1 : 0},
 		{fieldname: "estimated_cost", fieldtype: "Currency", label: __("Estimated carrier cost"),
 			default: row.estimated_cost ?? 0, non_negative: 1, reqd: 1},
 		{fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1},
-	], async ({payer, allow_freight, allow_return_fee, estimated_cost, reason}) => {
+	], async ({payer, allow_freight, allow_return_fee, allow_carrier_fallback, estimated_cost, reason}) => {
 		if (returning && !mock_shipment_checked(allow_return_fee)) {
 			frappe.msgprint(__("The PO must authorize the return fee before confirming return terms."));
 			return null;
 		}
 		const response = await mock_shipment_call("confirm_terms", {
 			shipment: row.name, payer, allow_freight: payer === "Company" && mock_shipment_checked(allow_freight) ? 1 : 0,
-			allow_return_fee: allow_return_fee || 0, estimated_cost, reason,
+			allow_return_fee: allow_return_fee || 0, allow_carrier_fallback: allow_carrier_fallback || 0,
+			estimated_cost, reason,
 		}, true);
 		return response && {};
 	});

@@ -1,10 +1,12 @@
 """Simulated shipment charges against real Frappe transactions on the muted v16 site."""
 
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from threading import Barrier
 from unittest.mock import patch
 
 import frappe
+from pypdf import PdfReader
 
 from ngs_hub.api import order_adjustments, portal, shipments
 from ngs_hub.api.test_phase2_intake_integration import _receive, _rejected, _require_local, _setup
@@ -12,9 +14,9 @@ from ngs_hub.api.test_po_browser_fixture import retire
 from ngs_hub.ngs_hub.doctype.ngs_order import ngs_order
 
 
-def _terms(shipment, direction="Return", payer="Company", freight=1):
+def _terms(shipment, direction="Return", payer="Company", freight=1, *, fallback=0):
 	return shipments.confirm_terms(shipment, payer, freight, 38, "Approved against mocked PO terms",
-		allow_return_fee=int(direction == "Return"))
+		allow_return_fee=int(direction == "Return"), allow_carrier_fallback=fallback)
 
 
 def _label(order, reference, names=None, payer="Company", freight=1):
@@ -43,7 +45,7 @@ def run_local_simulation():
 	frappe.db.savepoint("ngs_shipping_smoke")
 	sync_erp = ngs_order.sync_ngs_order_to_sales_order
 	try:
-		with (patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1}),
+		with (patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1, shipments.UNAVAILABLE_CARRIERS: []}),
 			patch.object(ngs_order, "sync_ngs_order_to_sales_order"),
 			patch.object(ngs_order, "sync_ngs_order_to_frappe_crm_deal")):
 			context, order, key = _setup()
@@ -64,7 +66,23 @@ def run_local_simulation():
 			shipments.void_label(pending["name"])
 			assert _balance(order) == ("399.00", "399.00")
 
-			first = _label(order, "RETURN-" + key, [samples[0], samples[1]])
+			name = shipments.create_shipment(order.name, "RETURN-" + key, "Return", [samples[0], samples[1]])["name"]
+			_terms(name)
+			with patch.dict(frappe.conf, {shipments.UNAVAILABLE_CARRIERS: ["UPS"]}):
+				_rejected(frappe.ValidationError, shipments.issue_label, name)
+			assert not frappe.db.get_value(shipments.SHIPMENT, name, "tracking_number")
+			_terms(name, fallback=1)
+			for unavailable in (["UPS", "FedEx"], "UPS", ["Unrecognized"]):
+				with patch.dict(frappe.conf, {shipments.UNAVAILABLE_CARRIERS: unavailable}):
+					_rejected(frappe.ValidationError, shipments.issue_label, name)
+				state = frappe.get_doc(shipments.SHIPMENT, name)
+				assert state.status == shipments.READY and not (state.tracking_number or state.mock_carrier)
+				assert _balance(order) == ("399.00", "399.00") and not _order_fees(order)
+			with patch.dict(frappe.conf, {shipments.UNAVAILABLE_CARRIERS: ["UPS"]}):
+				first = shipments.issue_label(name)
+			assert first["name"] == name and first["mock_carrier"] == "FedEx (simulation)"
+			_rejected(frappe.ValidationError, _terms, name, fallback=0)
+			assert first["tracking_number"].startswith("MOCK-FDX-")
 			assert first == shipments.issue_label(first["name"])
 			assert _balance(order) == ("399.00", "399.00")
 			frappe.set_user(context["email"])
@@ -72,8 +90,11 @@ def run_local_simulation():
 			_rejected(frappe.PermissionError, shipments.confirm_dispatch, first["name"], 40)
 			order_view = next(doc for doc in portal.get_portal_context()["orders"] if doc.name == order.name)
 			assert first["name"] in order_view.shipments[0]["label_url"]
+			assert order_view.shipments[0]["mock_carrier"] == "FedEx (simulation)"
 			shipments.download_mock_label(first["name"])
-			assert frappe.local.response.filecontent.startswith(b"%PDF")
+			pdf = PdfReader(BytesIO(frappe.local.response.filecontent))
+			page = " ".join(pdf.pages[0].extract_text().split())
+			assert "FedEx" in page and "NOT VALID FOR SHIPPING" in page
 			frappe.set_user("Administrator")
 
 			with patch.object(ngs_order, "sync_ngs_order_to_sales_order", side_effect=sync_erp):
@@ -93,6 +114,7 @@ def run_local_simulation():
 				items=[{"name": fees[0].name, "quantity": 0}], reason="Attempted removal")
 
 			second = _label(order, "THIRD-" + key, [samples[2]], payer="Third party", freight=0)
+			assert second["mock_carrier"] == "UPS (simulation)" and not second["tracking_number"].startswith("MOCK-FDX-")
 			frappe.db.set_value("NGS Purchase Authorization", order.purchase_authorization, "ceiling", "640.99")
 			_rejected(frappe.ValidationError, shipments.confirm_dispatch, second["name"], 40)
 			assert frappe.db.get_value(shipments.SHIPMENT, second["name"], "status") == shipments.LABELED
@@ -136,6 +158,8 @@ def run_local_simulation():
 			_rejected(frappe.PermissionError, shipments.download_mock_label, first["name"])
 
 		return {"company_return": "142.00", "third_party_return": "100.00", "company_no_freight": "0.00",
+			"fedex_fallback": True, "fallback_requires_approval": True, "unavailable_and_invalid_config_leave_ready": True,
+			"existing_fedex_label_stable": True,
 			"mock_pdf": True, "erp_draft_synced": True, "standard_po_freight": True,
 			"exact_po_limit": True, "cent_above_limit_blocked": True,
 			"idempotent_dispatch": True, "late_receipt_valid": True, "sync_failure_rolled_back": True,
@@ -143,6 +167,52 @@ def run_local_simulation():
 	finally:
 		frappe.set_user(actor)
 		frappe.db.rollback(save_point="ngs_shipping_smoke")
+
+
+def run_local_label_race():
+	"""Race two simulated availability profiles against the same ready shipment."""
+	_require_local()
+	assert (frappe.conf.pause_scheduler and frappe.conf.db_host == "db"
+		and frappe.conf.db_name in {"qa_clean", "qa_upgrade"})
+	frappe.set_user("Administrator")
+	site, sites_path = frappe.local.site, frappe.local.sites_path
+	_, order, key = _setup()
+	with patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1}):
+		name = shipments.create_shipment(order.name, "LABEL-RACE-" + key, "Inbound")["name"]
+		_terms(name, "Inbound", fallback=1)
+	frappe.db.commit()
+	start = Barrier(2)
+
+	def issue(unavailable):
+		frappe.init(site=site, sites_path=sites_path)
+		frappe.connect()
+		try:
+			frappe.set_user("Administrator")
+			frappe.local.conf = frappe._dict(frappe.conf, ngs_enable_mock_shipping=1)
+			frappe.conf[shipments.UNAVAILABLE_CARRIERS] = unavailable
+			start.wait(timeout=10)
+			result = shipments.issue_label(name)
+			frappe.db.commit()
+			return result
+		finally:
+			frappe.destroy()
+
+	with ThreadPoolExecutor(max_workers=2) as pool:
+		ups, fedex = (pool.submit(issue, unavailable) for unavailable in ([], ["UPS"]))
+		first, second = ups.result(timeout=45), fedex.result(timeout=45)
+	assert first == second and first["name"] == name and first["status"] == shipments.LABELED
+	assert first["mock_carrier"] in {"UPS (simulation)", "FedEx (simulation)"}
+	assert frappe.db.count(shipments.SHIPMENT, {"order": order.name}) == 1
+	assert not _order_fees(order) and _balance(order) == ("399.00", "399.00")
+	with patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1, shipments.UNAVAILABLE_CARRIERS: ["UPS", "FedEx"]}):
+		assert shipments.issue_label(name) == first
+		sent = shipments.confirm_dispatch(name, 40)
+		assert shipments.confirm_dispatch(name, 40) == sent
+	assert _order_fees(order) == [("Inbound Shipping", shipments.money(42))]
+	assert _balance(order) == ("441.00", "441.00")
+	assert not frappe.db.count("Email Queue")
+	return {"simultaneous_label_requests_return_same_tracking": True, "persisted_labels": 1,
+		"dispatch_charges": 1, "po_commitment": "441.00", "email_queue_rows": 0}
 
 
 def run_local_concurrency():
