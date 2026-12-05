@@ -13,6 +13,9 @@ class NGSPurchaseAuthorization(Document):
 		if old:
 			for field in ("source_key", "source_email", "identity_key"):
 				self.set(field, old.get(field))
+		elif not self.flags.from_po_intake:
+			self.source_key = None
+			self.source_email = None
 		self.issuer = (self.issuer or "").strip()
 		self.po_number = (self.po_number or "").strip()
 		if old and old.identity_key:

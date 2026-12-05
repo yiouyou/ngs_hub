@@ -12,6 +12,7 @@ from ngs_hub.api.order_pricing import customer_discount, order_total
 AUTH = "NGS Purchase Authorization"
 ORDER = "NGS Order"
 CENT = Decimal("0.01")
+PO_EXTENSIONS = (".pdf", ".xml", ".cxml")
 
 
 def money(value):
@@ -101,10 +102,10 @@ def stage_uploaded_po(customer, quote, url, kind="Standard"):
 	if kind not in ("Standard", "Blanket"):
 		frappe.throw(_("Unsupported purchase order type."))
 	file = checked_private_file(url)
-	if not frappe.db.get_value("File", file, "file_name").lower().endswith((".pdf", ".xml", ".cxml")):
+	if not frappe.db.get_value("File", file, "file_name").lower().endswith(PO_EXTENSIONS):
 		frappe.throw(_("Upload a PDF or XML purchase order."))
 	content_hash = frappe.db.get_value("File", file, "content_hash") or file
-	key = fingerprint("upload", kind, customer, quote if kind == "Standard" else "", content_hash)
+	key = _portal_source_key(kind, customer, quote, content_hash)
 	return stage_intake(kind, file, key, customer=customer, quote=quote if kind == "Standard" else None)
 
 
@@ -114,13 +115,48 @@ def stage_intake(kind, file, key, **values):
 		return existing
 	frappe.db.savepoint("ngs_po_intake")
 	try:
-		return frappe.get_doc({
+		doc = frappe.get_doc({
 			"doctype": AUTH, "kind": kind, "status": "Pending",
 			"source_file": file, "source_key": key, **values,
-		}).insert(ignore_permissions=True).name
+		})
+		doc.flags.from_po_intake = True
+		return doc.insert(ignore_permissions=True).name
 	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 		frappe.db.rollback(save_point="ngs_po_intake")
 		return frappe.db.get_value(AUTH, {"source_key": key}, "name", for_update=True)
+
+
+def _portal_source_key(kind, customer, quote, content_hash):
+	return fingerprint("upload", kind, customer, (quote or "") if kind == "Standard" else "", content_hash)
+
+
+def _is_portal_original(auth, file):
+	# A writable File link alone does not authorize reading its contents.
+	return (
+		auth.customer and auth.source_key and not auth.source_email and not file.attached_to_doctype
+		and file.content_hash and file.owner == frappe.db.get_value("NGS Customer", auth.customer, "email")
+		and auth.source_key == _portal_source_key(auth.kind, auth.customer, auth.quote, file.content_hash)
+	)
+
+
+@frappe.whitelist(methods=["GET"])
+def download_po_original(authorization: str):
+	if not {"NGS Internal Staff", "System Manager"}.intersection(frappe.get_roles()):
+		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
+	auth = frappe.get_doc(AUTH, authorization)
+	auth.check_permission("read")
+	if not auth.source_file:
+		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
+	file = frappe.get_doc("File", auth.source_file)
+	if not (file.is_private and (file.file_url or "").startswith("/private/files/")
+		and (file.file_name or "").lower().endswith(PO_EXTENSIONS)):
+		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
+	if not _is_portal_original(auth, file):
+		file.check_permission("read")
+	content = file.get_content()
+	frappe.local.response.filename = file.file_name
+	frappe.local.response.filecontent = content.encode("utf-8") if isinstance(content, str) else content
+	frappe.local.response.type = "download"
 
 
 def available_authorizations(customer):

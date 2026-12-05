@@ -24,6 +24,7 @@ def throw(message, error=ValidationError):
 fake = SimpleNamespace(
 	_=lambda message: message, throw=throw, PermissionError=PermissionError, db=Mock(),
 	session=SimpleNamespace(user="customer@example.invalid"),
+	whitelist=lambda **kwargs: lambda method: method,
 )
 path = Path(__file__).resolve().parents[1] / "ngs_hub/api/purchase_authorization.py"
 spec = importlib.util.spec_from_file_location("po_under_test", path)

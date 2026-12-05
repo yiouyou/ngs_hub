@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.model.naming import make_autoname
+from frappe.model.naming import parse_naming_series
 
 from ngs_hub.api.desk_item_details import legacy_order_detail_fallbacks
 from ngs_hub.api.erpnext_sync import sync_ngs_order_to_sales_order
@@ -28,13 +28,26 @@ from ngs_hub.api.sequencing_pricing import (
 from ngs_hub.api.service_summary import build_project_summary
 
 
+def next_order_sequence(key, digits):
+	# Upsert before reading: two first-of-day requests must not both lock a missing row.
+	frappe.db.multisql({
+		"mariadb": """INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, 1)
+			ON DUPLICATE KEY UPDATE `current` = COALESCE(`current`, 0) + 1""",
+		"postgres": """INSERT INTO "tabSeries" ("name", "current") VALUES (%s, 1)
+			ON CONFLICT ("name") DO UPDATE SET "current" = COALESCE("tabSeries"."current", 0) + 1""",
+	}, (key,))
+	series = frappe.qb.DocType("Series")
+	current = frappe.qb.from_(series).select(series.current).where(series.name == key).for_update().run()[0][0]
+	return f"{current:0{digits}d}"
+
+
 class NGSOrder(Document):
 	def onload(self):
 		self.set_onload("item_detail_fallbacks", legacy_order_detail_fallbacks(self))
 
 	def before_insert(self):
 		if not self.order_id:
-			self.order_id = make_autoname("ORD-.YY.-.MM.-.DD.-.###")
+			self.order_id = parse_naming_series("ORD-.YY.-.MM.-.DD.-.###", number_generator=next_order_sequence)
 		self.name = self.order_id
 
 	def validate(self):
