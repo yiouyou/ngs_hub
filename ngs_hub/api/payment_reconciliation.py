@@ -15,6 +15,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
 from frappe.utils import now_datetime, today
+from pypika.terms import Case
 
 BANK_IMPORT = "NGS Bank Import"
 BANK_TRANSACTION = "NGS Bank Transaction"
@@ -242,14 +243,19 @@ def _classify_rows(source, rows, *, current=False):
 	first_date = min(row["posting_date"] for row in rows)
 	last_date = max(row["posting_date"] for row in rows)
 	tx = frappe.qb.DocType(BANK_TRANSACTION)
-	query = frappe.qb.from_(tx).select(tx.posting_date, tx.amount, tx.currency).distinct().where(
+	missing_id = tx.bank_transaction_id.isnull() | (tx.bank_transaction_id == "")
+	not_excluded = tx.duplicate_review_status.isnull() | (tx.duplicate_review_status != "Duplicate")
+	sparse = Case().when(missing_id & not_excluded, 1).else_(0).as_("unresolved_bank_id")
+	query = frappe.qb.from_(tx).select(tx.posting_date, tx.amount, tx.currency, sparse).distinct().where(
 		(tx.bank_account_key == source["bank_account_key"]) & tx.posting_date.between(first_date, last_date)
 		& tx.amount.isin(sorted({row["amount"] for row in rows}))
 	)
 	# Imports use a current read after the import gate; previews need no locks.
 	if current:
 		query = query.for_update()
-	duplicates = {_identity(row) for row in query.run(as_dict=True)}
+	overlaps = query.run(as_dict=True)
+	duplicates = {_identity(row) for row in overlaps}
+	sparse_history = {_identity(row) for row in overlaps if row.unresolved_bank_id}
 	counts = Counter(_identity(row) for row in {row["name"]: row for row in rows}.values())
 	seen = set()
 	for row in rows:
@@ -257,8 +263,10 @@ def _classify_rows(source, rows, *, current=False):
 		if key in existing:
 			_assert_same_transaction(existing[key], row)
 		row["already_imported"] = key in existing or key in seen
-		row["possible_duplicate"] = not row["bank_transaction_id"] and not row["already_imported"] and (
-			counts[identity] > 1 or identity in duplicates
+		# A stable ID cannot disambiguate an already imported row that lacked an ID.
+		row["possible_duplicate"] = not row["already_imported"] and (
+			identity in sparse_history if row["bank_transaction_id"]
+			else counts[identity] > 1 or identity in duplicates
 		)
 		seen.add(key)
 
@@ -372,8 +380,10 @@ def resolve_bank_duplicate(name, reason, duplicate_of=None):
 		if (
 			original.name == payment.name or original.bank_account_key != payment.bank_account_key
 			or _identity(original) != _identity(payment) or not _cash_eligible(original)
+			or (original.bank_transaction_id and payment.bank_transaction_id
+				and original.bank_transaction_id != payment.bank_transaction_id)
 		):
-			frappe.throw(_("Select an accepted original from the same account, date, amount and currency."))
+			frappe.throw(_("Select an accepted original with the same account, date, amount and currency, without conflicting bank IDs."))
 	payment.update({
 		"duplicate_review_status": status, "duplicate_of": duplicate_of,
 		"duplicate_review_reason": reason, "duplicate_reviewed_by": frappe.session.user,
