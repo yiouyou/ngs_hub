@@ -1,4 +1,5 @@
 import json
+from uuid import UUID
 
 import frappe
 import pdfkit
@@ -13,6 +14,7 @@ from ngs_hub.api.customer_profile import normalize_invoice_email_address
 from ngs_hub.api.frappe_crm_sync import sync_ngs_customer_to_frappe_crm
 from ngs_hub.api.order_pricing import customer_discount, order_total
 from ngs_hub.api.pricing_snapshot import get_recorded_breakdown
+from ngs_hub.api.purchase_authorization import fingerprint
 from ngs_hub.api.purchase_authorization import money as po_money
 from ngs_hub.api.quote_products import validate_number
 from ngs_hub.api.sequencing_pricing import SMALL_FRAGMENT_DNA, catalog_price
@@ -896,8 +898,8 @@ def register_ngs_customer(payload):
 	return {"name": customer.name, "existing": bool(existing_customer)}
 
 
-@frappe.whitelist()
-def create_quote(payload):
+@frappe.whitelist(methods=["POST"])
+def create_quote(payload, request_key=None):
 	customer = get_current_customer()
 	if not customer:
 		frappe.throw(_("No NGS Customer is linked to this user yet. Please contact Athenomics."))
@@ -905,12 +907,36 @@ def create_quote(payload):
 	items = payload.get("items") or []
 	if not items:
 		frappe.throw(_("Add at least one quote item."))
+	stored_key = request_hash = None
+	if request_key is not None:
+		if not isinstance(request_key, str) or len(request_key) not in (32, 36):
+			frappe.throw(_("Invalid quote submission key."))
+		try:
+			key = UUID(request_key).hex
+		except ValueError:
+			frappe.throw(_("Invalid quote submission key."))
+		stored_key = fingerprint(customer, key)
+		request_hash = fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+		# Serialize retries before calculating prices or sending any notifications.
+		frappe.db.get_value("NGS Customer", customer, "name", for_update=True)
+		previous = frappe.db.get_value(
+			"NGS Quote", {"portal_request_key": stored_key},
+			["name", "status", "total_amount", "portal_request_fingerprint"], as_dict=True, for_update=True,
+		)
+		if previous:
+			if previous.portal_request_fingerprint != request_hash:
+				frappe.throw(_("This quote submission key was already used for different quote details."))
+			return {field: previous[field] for field in ("name", "status", "total_amount")}
 	quote = frappe.get_doc({
 		"doctype": "NGS Quote",
 		"customer": customer,
 		"source": "Interactive",
 		"custom_project_description": payload.get("custom_project_description"),
 	})
+	if stored_key:
+		quote.portal_request_key = stored_key
+		quote.portal_request_fingerprint = request_hash
+		quote.flags.from_portal_request = True
 	for item in items:
 		quantity = item.get("quantity", 1)
 		if isinstance(quantity, bool):

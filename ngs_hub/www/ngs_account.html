@@ -1559,6 +1559,43 @@ frappe.ready(() => {
     if (label) label.textContent = isOpen ? 'Hide' : 'Details';
   });
 
+  const quoteAttemptStorage = 'ngs.account.quote-attempt';
+  let pendingQuoteAttempt;
+
+  async function quoteRequestKey(payload) {
+    if (!window.crypto?.subtle || !window.crypto.randomUUID) return undefined;
+    const digest = Array.from(new Uint8Array(await window.crypto.subtle.digest(
+      'SHA-256', new TextEncoder().encode(payload)
+    )), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    let saved;
+    try {
+      saved = JSON.parse(window.sessionStorage.getItem(quoteAttemptStorage));
+    } catch {
+      saved = pendingQuoteAttempt;
+    }
+    if (saved?.digest === digest && saved.key) return saved.key;
+    if (pendingQuoteAttempt?.digest === digest) return pendingQuoteAttempt.key;
+    pendingQuoteAttempt = { digest, key: window.crypto.randomUUID() };
+    try {
+      window.sessionStorage.setItem(quoteAttemptStorage, JSON.stringify(pendingQuoteAttempt));
+    } catch {
+      // The in-memory key still protects retries until the tab reloads.
+      return pendingQuoteAttempt.key;
+    }
+    return pendingQuoteAttempt.key;
+  }
+
+  function clearQuoteRequestKey(key) {
+    if (!key) return;
+    if (pendingQuoteAttempt?.key === key) pendingQuoteAttempt = undefined;
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(quoteAttemptStorage));
+      if (saved?.key === key) window.sessionStorage.removeItem(quoteAttemptStorage);
+    } catch {
+      return;
+    }
+  }
+
   document.getElementById('ngs-quote-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1574,7 +1611,14 @@ frappe.ready(() => {
         custom_project_description: customProjectDescription,
         items,
       };
-      const response = await frappe.call('ngs_hub.api.portal.create_quote', { payload: JSON.stringify(payload) });
+      const serialized = JSON.stringify(payload);
+      const requestKey = await quoteRequestKey(serialized);
+      const response = await frappe.call('ngs_hub.api.portal.create_quote', {
+        payload: serialized,
+        ...(requestKey && { request_key: requestKey }),
+      });
+      if (!response.message?.name) throw new Error('No quote number returned.');
+      clearQuoteRequestKey(requestKey);
       document.getElementById('ngs-quote-lines').innerHTML = '';
       form.reset();
       createQuoteLine();

@@ -31,6 +31,8 @@
   "frappe_crm_deal",
   "order",
   "quote_id",
+  "portal_request_key",
+  "portal_request_fingerprint",
   "amended_from"
  ],
  "fields": [
@@ -197,6 +199,23 @@
    "read_only": 1,
    "unique": 1,
    "print_hide": 1
+  },
+  {
+   "fieldname": "portal_request_key",
+   "fieldtype": "Data",
+   "label": "Portal Request Key",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "portal_request_fingerprint",
+   "fieldtype": "Data",
+   "label": "Portal Request Fingerprint",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "amended_from",

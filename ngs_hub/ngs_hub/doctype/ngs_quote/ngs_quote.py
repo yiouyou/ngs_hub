@@ -131,10 +131,18 @@ class NGSQuote(Document):
 		if not self.customer:
 			frappe.throw(_("Customer is required to generate Quote"))
 		self.validate_erpnext_link()
+		self.preserve_portal_submission()
 		self.set_customer_snapshot()
 		self.apply_quote_rules()
 		self.set_project_summary()
 		self.calculate_total()
+
+	def preserve_portal_submission(self):
+		if self.is_new() and self.flags.from_portal_request:
+			return
+		previous = self.get_doc_before_save() if not self.is_new() else None
+		for field in ("portal_request_key", "portal_request_fingerprint"):
+			self.set(field, previous.get(field) if previous else None)
 
 	def validate_erpnext_link(self):
 		# Frappe reloads this snapshot from the database before save validation.
@@ -384,7 +392,7 @@ class NGSQuote(Document):
 		return flt(item.unit_price)
 
 	def get_wgs_depth(self, item):
-		raw_depth = item.read_depth or WGS_DEFAULT_DEPTH
+		raw_depth = WGS_DEFAULT_DEPTH if item.read_depth in (None, "") else item.read_depth
 		depth = flt(str(raw_depth).lower().replace("x", "").strip())
 		validate_number(depth, _("Coverage"), positive=True)
 		if depth < WGS_MIN_DEPTH or depth > WGS_MAX_DEPTH:

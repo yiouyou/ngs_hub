@@ -67,8 +67,36 @@ def run_local_acceptance():
 		for overrides, expected in (({}, 1), ({"quantity": 2}, 2)):
 			saved = portal.create_quote({"items": [item | overrides]})["name"]
 			assert frappe.get_doc("NGS Quote", saved).items[0].quantity == expected
+		wgs = {"service": "WGS_30X", "project_type": "WGS", "sample_type": "DNA", "quantity": 1}
+		depth_tag = f"QA coverage {key}"
+		for depth in (0, "0", "0x", -1, 61, False):
+			_rejected(frappe.ValidationError, portal.create_quote, {
+				"items": [wgs | {"read_depth": depth}], "custom_project_description": depth_tag,
+			})
+		assert not frappe.db.exists("NGS Quote", {"custom_project_description": depth_tag})
+		for overrides, expected in (({}, "30x"), ({"read_depth": 1}, "1x"), ({"read_depth": 60}, "60x")):
+			saved = portal.create_quote({"items": [wgs | overrides]})["name"]
+			assert frappe.get_doc("NGS Quote", saved).items[0].read_depth == expected
+		quote_input = {"custom_project_description": f"QA replay {key}", "items": [wgs]}
+		request_key = uuid4()
+		first = portal.create_quote(quote_input, request_key=str(request_key))
+		assert portal.create_quote(quote_input, request_key=request_key.hex) == first
+		_rejected(frappe.ValidationError, portal.create_quote,
+			quote_input | {"items": [wgs | {"read_depth": 40}]}, request_key=request_key.hex)
+		_rejected(frappe.ValidationError, portal.create_quote, quote_input, request_key="not-a-uuid")
+		second = portal.create_quote(quote_input, request_key=uuid4().hex)
+		assert first["name"] != second["name"]
+		assert frappe.db.count("NGS Quote", {"custom_project_description": quote_input["custom_project_description"]}) == 2
+		frappe.set_user("Administrator")
+		other = prepare()
+		frappe.set_user(other["email"])
+		other_result = portal.create_quote(quote_input, request_key=request_key.hex)
+		assert other_result["name"] not in (first["name"], second["name"])
+		assert frappe.db.get_value("NGS Quote", other_result["name"], "customer") == other["customer"]
 		print("P-01: portal original authorized narrowly; customer and unrelated File denied")
 		print("C-10: invalid quantities rejected; omitted and valid values preserved")
+		print("C-09: explicit zero and out-of-range WGS coverage rejected; omitted, 1x and 60x preserved")
+		print("R-05: identical keyed quote replay reused; changed payload rejected; new key and other customer independent")
 	finally:
 		frappe.db.rollback(save_point="acceptance_fixes")
 		frappe.local.response = response
