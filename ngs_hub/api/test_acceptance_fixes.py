@@ -93,10 +93,15 @@ def run_local_acceptance():
 		other_result = portal.create_quote(quote_input, request_key=request_key.hex)
 		assert other_result["name"] not in (first["name"], second["name"])
 		assert frappe.db.get_value("NGS Quote", other_result["name"], "customer") == other["customer"]
+		# Simulate a historical import correcting a quote's customer without changing the request metadata.
+		frappe.set_user("Administrator")
+		frappe.db.set_value("NGS Quote", first["name"], "customer", other["customer"])
+		frappe.set_user(client["email"])
+		_rejected(frappe.PermissionError, portal.create_quote, quote_input, request_key=request_key.hex)
 		print("P-01: portal original authorized narrowly; customer and unrelated File denied")
 		print("C-10: invalid quantities rejected; omitted and valid values preserved")
 		print("C-09: explicit zero and out-of-range WGS coverage rejected; omitted, 1x and 60x preserved")
-		print("R-05: identical keyed quote replay reused; changed payload rejected; new key and other customer independent")
+		print("R-05: identical keyed quote replay reused; changed payload and outdated customer denied; distinct submissions independent")
 	finally:
 		frappe.db.rollback(save_point="acceptance_fixes")
 		frappe.local.response = response

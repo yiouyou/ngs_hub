@@ -921,9 +921,11 @@ def create_quote(payload, request_key=None):
 		frappe.db.get_value("NGS Customer", customer, "name", for_update=True)
 		previous = frappe.db.get_value(
 			"NGS Quote", {"portal_request_key": stored_key},
-			["name", "status", "total_amount", "portal_request_fingerprint"], as_dict=True, for_update=True,
+			["name", "customer", "status", "total_amount", "portal_request_fingerprint"], as_dict=True, for_update=True,
 		)
 		if previous:
+			if previous.customer != customer:
+				frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
 			if previous.portal_request_fingerprint != request_hash:
 				frappe.throw(_("This quote submission key was already used for different quote details."))
 			return {field: previous[field] for field in ("name", "status", "total_amount")}
