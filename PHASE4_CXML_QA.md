@@ -1,0 +1,14 @@
+# Phase 4: offline cXML buyer pilot
+
+This is a local compatibility exercise, not a production gateway. `cxml_offline.py` has no whitelisted routes, HTTP transport, mailbox polling, or scheduler. It requires an isolated QA database, muted `v16.localhost`, an authorized invoice staff session, a synthetic `@example.invalid` customer and a synthetic portal. The integration test performs the mock exchanges in a rolled-back transaction.
+
+## Exchange contract
+
+- Deliver synthesized MIME bytes to the existing Frappe inbound processor. The mock gateway must still be separately authenticated and authorize the sender, customer and service before a Standard PO can turn into an order. `QuoteNumber`, `ValidFrom` and `ValidUntil` in the fixture are **local** `Extrinsic` fields, not assertions about what a buyer transmits.
+- Generate `InvoiceDetailRequest` from the issued invoice snapshot, not recalculated quote pricing. Preserve the original PO business number, PO payload ID and buyer line number as distinct fields. The local profile accepts one new USD PO with uniquely identifiable service rows, no tax, and an explicitly reconciled fixed discount. Do not guess mappings for repeated or unfamiliar parts, unbacked lines, taxes, multi-PO invoices, contract or Blanket PO invoicing, or buyer-specific add-ons.
+- A protocol `Response/Status` in the 2xx range records **Submitted**, not delivered. The mock returns the request hash out-of-band; the protocol envelope does not provide this binding. A non-2xx response or a business `rejected` update leaves an auditable failed attempt and allows a new submission payload ID. A separately associated `reconciled` update records **Accepted**. Other business states, including `paid`, do not post cash. Bank import and reconciliation remain authoritative for this application's ledger.
+- Before connecting a real client, obtain separate approval and their test endpoint, supported cXML/DTD version, authenticated identity and header conventions, PO/line mapping, required invoice fields, asynchronous status mechanism and acceptable sanitized examples. Do not copy credentials into fixtures. A passing local test does not prove DTD certification or customer acceptance.
+
+## Public examples
+
+The XML fixtures were authored with synthetic business identifiers, prices and dates using the shapes in the [Coupa annotated PO](https://compass.coupa.com/en-us/products/product-documentation/supplier-resources/for-suppliers/integration-resources/purchase-orders-and-punchouts/sample-cxml-purchase-order-with-annotations), [Coupa service invoice](https://docs.coupa.com/en/supplier-documentation/coupa-for-suppliers/supplier-integration-resources/cxml-examples/standard-invoice-examples/sample-cxml-service-type-invoice), and [cXML Reference Guide: invoice status updates](https://xml.cxml.org/current/cXMLReferenceGuide.pdf#page=413). No original customer documents or addresses were used.

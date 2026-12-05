@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cXML payloadID="po.$key@buyer.example.invalid" timestamp="${start}T12:00:00Z">
+  <Header>
+    <From><Credential domain="NetworkID"><Identity>buyer@example.invalid</Identity></Credential></From>
+    <To><Credential domain="NetworkID"><Identity>supplier@example.invalid</Identity></Credential></To>
+    <Sender><Credential domain="NetworkID"><Identity>buyer@example.invalid</Identity></Credential><UserAgent>Offline Buyer QA</UserAgent></Sender>
+  </Header>
+  <Request deploymentMode="test">
+    <OrderRequest>
+      <OrderRequestHeader orderID="PO-$key" orderDate="${start}T12:00:00Z" type="new">
+        <Total><Money currency="USD">399.00</Money></Total>
+        <ShipTo><Address><Name xml:lang="en">Synthetic Laboratory</Name></Address></ShipTo>
+        <BillTo><Address><Name xml:lang="en">Synthetic Purchasing</Name></Address></BillTo>
+        <Extrinsic name="QuoteNumber">$quote</Extrinsic>
+        <Extrinsic name="ValidFrom">$start</Extrinsic>
+        <Extrinsic name="ValidUntil">$end</Extrinsic>
+      </OrderRequestHeader>
+      <ItemOut quantity="1" lineNumber="10">
+        <ItemID><SupplierPartID>WGS_30X</SupplierPartID></ItemID>
+        <ItemDetail>
+          <UnitPrice><Money currency="USD">399.00</Money></UnitPrice>
+          <Description xml:lang="en">Synthetic sequencing service</Description>
+          <UnitOfMeasure>EA</UnitOfMeasure>
+          <Classification domain="UNSPSC">81120000</Classification>
+        </ItemDetail>
+      </ItemOut>
+    </OrderRequest>
+  </Request>
+</cXML>

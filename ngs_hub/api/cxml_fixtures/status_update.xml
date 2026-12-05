@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cXML payloadID="$receipt" timestamp="${day}T12:00:00Z">
+  <Header>
+    <From><Credential domain="NetworkID"><Identity>buyer@example.invalid</Identity></Credential></From>
+    <To><Credential domain="NetworkID"><Identity>supplier@example.invalid</Identity></Credential></To>
+    <Sender><Credential domain="NetworkID"><Identity>buyer@example.invalid</Identity></Credential><UserAgent>Offline Buyer QA</UserAgent></Sender>
+  </Header>
+  <Request deploymentMode="test">
+    <StatusUpdateRequest>
+      <DocumentReference payloadID="$payload"/>
+      <Status code="200" text="OK"/>
+      <InvoiceStatus type="$state"><InvoiceIDInfo invoiceID="$invoice"/></InvoiceStatus>
+    </StatusUpdateRequest>
+  </Request>
+</cXML>
