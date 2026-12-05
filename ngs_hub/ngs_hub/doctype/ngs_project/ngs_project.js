@@ -8,6 +8,19 @@
 // });
 frappe.ui.form.on('NGS Project', {
   refresh(frm) {
+    if (frm.doc.intake_released_at && !frm.doc.work_started_at && frm.doc.docstatus !== 2
+      && (frappe.session.user === 'Administrator'
+        || frappe.user_roles.some(role => ['NGS Internal Staff', 'System Manager'].includes(role)))) {
+      frm.add_custom_button(__('Record Work Started'), () => {
+        frappe.confirm(__('Confirm that lab work has started for this project.'), async () => {
+          await frappe.call({
+            method: 'ngs_hub.ngs_hub.doctype.ngs_project.ngs_project.record_work_started',
+            type: 'POST', args: { project_name: frm.doc.name }, freeze: true,
+          });
+          await frm.reload_doc();
+        });
+      });
+    }
     frm.add_custom_button(__('→ Customer'), () => {
       if (frm.doc.customer) {
         frappe.set_route('Form', 'NGS Customer', frm.doc.customer);

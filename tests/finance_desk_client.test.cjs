@@ -10,6 +10,10 @@ function element() {
 		files: [], events: {}, properties: {}, children: [], textContent: "",
 		addEventListener(name, handler) { this.events[name] = handler; },
 		append(...children) { this.children.push(...children); },
+		createTHead() { const head = element(); this.append(head); return head; },
+		createTBody() { const body = element(); this.append(body); return body; },
+		insertRow() { const row = element(); this.append(row); return row; },
+		insertCell() { const cell = element(); this.append(cell); return cell; },
 		attr() { return this; },
 		setAttribute(name, value) { this.properties[name] = value; },
 		text(value) { this.textContent = value; return this; },
@@ -36,6 +40,7 @@ function setup(script, responders = {}, {roles = ["NGS Internal Staff"], canRead
 			dialogs.push(this);
 		}
 		get_value(name) { return this.values[name]; }
+		set_df_property(name, property, value) { this.fields_dict[name].df[property] = value; }
 		get_primary_btn() { return this.primary; }
 		get_secondary_btn() { return this.secondary; }
 		set_secondary_action(handler) { this.opts.secondary_action = handler; }
@@ -57,7 +62,7 @@ function setup(script, responders = {}, {roles = ["NGS Internal Staff"], canRead
 	};
 	const filename = path.join(__dirname, "../ngs_hub/ngs_hub/doctype", script);
 	vm.runInNewContext(fs.readFileSync(filename, "utf8"), {
-		frappe, document: {createElement: element}, crypto: webcrypto, TextDecoder, Error,
+		frappe, document: {createElement: element}, crypto: webcrypto, TextDecoder, btoa, Error,
 		__: (value, args = []) => value.replace(/\{(\d+)\}/g, (_match, index) => args[index]),
 	}, {filename});
 	return {dialogs, calls, routes, forms, listview_settings, alerts};
@@ -121,13 +126,46 @@ test("local file preview keeps CRLF and BOM; invalid preview cannot import", asy
 	const input = dialog.fields_dict.local_file.$wrapper.children[1];
 	const csv = "\ufeffPosting Date,Amount\r\n12/01/2026,10\r\n";
 	const bytes = new TextEncoder().encode(csv);
-	input.files.push({name: "bank.csv", size: bytes.byteLength, arrayBuffer: async () => bytes.buffer});
+	input.files.push({name: "bank.txt", size: bytes.byteLength, arrayBuffer: async () => bytes.buffer});
 	input.events.change();
 	await dialog.submit({bank_account_key: "chase", date_format: "MDY", posting_date: "Posting Date",
 		amount: "Amount", default_currency: "USD"});
 	assert.equal(ctx.calls[0].args.csv_text, csv);
 	assert.equal(ctx.dialogs.length, 1);
 	assert.match(dialog.fields_dict.feedback.$wrapper.textContent, /Import is unavailable/);
+});
+
+test("Chase PDF preview displays rows as text and confirms the same PDF and review hashes", async () => {
+	const reviewHash = "e".repeat(64);
+	const desc = "<b>Synthetic receipt</b>";
+	const ctx = setup(imports, {
+		preview_bank_pdf: () => ({file_sha256: hash, statement: {review_sha256: reviewHash, start: "2026-01-01",
+			end: "2026-01-31", beginning_balance: "0.00", ending_balance: "25.00"},
+			rows: [{posting_date: "2026-01-31", amount: "25.00", memo: desc, possible_duplicate: true}]}),
+		import_bank_pdf: () => ({name: "PDF-1", inserted_count: 1, skipped_count: 0, possible_duplicate_count: 1}),
+	});
+	importList(ctx).open();
+	const dialog = ctx.dialogs[0];
+	const fileField = dialog.fields_dict.local_file.$wrapper;
+	const input = fileField.children[1];
+	const bytes = new TextEncoder().encode("%PDF-synthetic");
+	const file = {name: "bank.PDF", size: bytes.byteLength, arrayBuffer: async () => bytes.buffer};
+	input.files.push(file);
+	input.events.change();
+	assert.equal(dialog.fields_dict.date_format.df.hidden, true);
+	await dialog.submit({bank_account_key: "chase"});
+	assert.deepEqual(ctx.calls[0].args, {bank_account_key: "chase", pdf_base64: Buffer.from(bytes).toString("base64")});
+	const preview = ctx.dialogs[1];
+	const table = preview.fields_dict.transaction_preview.$wrapper.children[0].children[0];
+	assert.deepEqual(table.children[1].children[0].children.map((cell) => cell.textContent),
+		["2026-01-31", "25.00", desc, "Review"]);
+	preview.opts.secondary_action();
+	const reopened = ctx.dialogs[2];
+	assert.equal(reopened.fields_dict.date_format.df.hidden, true);
+	await reopened.submit();
+	await ctx.dialogs[3].submit();
+	assert.deepEqual(ctx.calls[2].args, {...ctx.calls[0].args, expected_sha256: hash, expected_review_sha256: reviewHash});
+	assert.deepEqual(ctx.routes[0], ["Form", "NGS Bank Import", "PDF-1"]);
 });
 
 test("non-finance users are not shown controls", async () => {
@@ -167,7 +205,7 @@ test("suggestion never assigns invoice; apply is guarded and failed requests ret
 	let fail;
 	let attempts = 0;
 	const ctx = setup(bank, {
-		suggest_payment_invoice: () => ({invoice: "INV-1", basis: "memo", outstanding: "90.00"}),
+		payment_invoice_candidates: () => ({suggestion: {invoice: "INV-1", basis: "memo", outstanding: "90.00"}}),
 		apply_payment: () => ++attempts === 1 ? new Promise((_resolve, reject) => { fail = reject; }) : {name: "PAY-1"},
 	});
 	const frm = form({...bankRow, verified_customer: "CUST-1"});
@@ -191,6 +229,21 @@ test("suggestion never assigns invoice; apply is guarded and failed requests ret
 	assert.equal(ctx.calls[1].args.amount, "44.20");
 	assert.equal(ctx.calls[2].args.request_key, ctx.calls[1].args.request_key);
 	assert.deepEqual(ctx.routes[0], ["Form", "NGS Payment Allocation", "PAY-1"]);
+});
+
+test("ambiguous matches show all candidates without selecting or posting an invoice", async () => {
+	const ctx = setup(bank, {payment_invoice_candidates: () => ({suggestion: null, candidates: [
+		{invoice: "INV-A", basis: "amount", outstanding: "90.00"},
+		{invoice: "INV-B", basis: "amount", outstanding: "90.00"},
+	]})});
+	const frm = form({...bankRow, verified_customer: "CUST-1"});
+	ctx.forms["NGS Bank Transaction"].refresh(frm);
+	frm.buttons["Apply Payment"]();
+	await new Promise(setImmediate);
+	const dialog = ctx.dialogs[0];
+	assert.match(dialog.fields_dict.suggestion.$wrapper.textContent, /INV-A.*INV-B/);
+	assert.equal(dialog.get_value("invoice"), undefined);
+	assert.equal(ctx.calls.length, 1);
 });
 
 test("refund is separate and available only on eligible negative bank rows", async () => {

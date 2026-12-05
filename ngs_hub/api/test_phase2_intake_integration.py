@@ -96,6 +96,8 @@ def prepare_browser():
 
 
 def run_smoke_test():
+	from ngs_hub.ngs_hub.doctype.ngs_project.ngs_project import record_work_started
+
 	_require_local()
 	actor = frappe.session.user
 	frappe.db.savepoint("ngs_phase2_smoke")
@@ -122,9 +124,17 @@ def run_smoke_test():
 		other_service = sample_intake.confirm_receipt(order.name, order.items[1].name, f"MOCK-UPS-{key}-1",
 			[{"id": "SECOND-LINE"}])
 		assert other_service["project"] != first["project"]
+		started = record_work_started(first["project"])
+		assert started["work_started_at"] and started["work_started_by"] == frappe.session.user
+		assert record_work_started(first["project"]) == started
+		assert not frappe.db.get_value("NGS Project", other_service["project"], "work_started_at")
+		forged = frappe.get_doc("NGS Project", first["project"])
+		forged.work_started_by = "Guest"
+		_rejected(frappe.ValidationError, forged.save, ignore_permissions=True)
 
 		frappe.db.set_value("NGS Purchase Authorization", order.purchase_authorization, "status", "Revoked")
 		_rejected(frappe.ValidationError, _receive, order, f"MOCK-UPS-{key}-revoked", [9])
+		_rejected(frappe.ValidationError, record_work_started, other_service["project"])
 		with patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1}):
 			assert sample_intake.simulate_shipping(order.name, "Return", shipped=1)["total"] == "142.00"
 			assert sample_intake.simulate_shipping(order.name, "Return", "Third party", shipped=1)["total"] == "100.00"
@@ -132,11 +142,13 @@ def run_smoke_test():
 
 		frappe.set_user(context["email"])
 		_rejected(frappe.PermissionError, _receive, order, f"MOCK-UPS-{key}-external", [9])
+		_rejected(frappe.PermissionError, record_work_started, first["project"])
 		project_data = {p["name"]: p for p in project_qc.customer_projects(context["customer"])}
 		data = project_data[first["project"]]
 		assert project_data[other_service["project"]]["not_received"] is None
 		assert (data["expected"], data["received"], data["with_results"], data["pending"],
 			data["not_received"], data["published_libraries"]) == (12, 8, 6, 2, 4, 6)
+		assert data["sample_qc"] == {"PASS": 6, "FAIL": 0, "Pending": 2}
 		assert data["order"] == order.name
 		assert unreleased not in str(data) and draft not in str(data) and "/private/files/" not in str(data)
 		project_qc.download_library_qc("dna", published[0], "report")
@@ -145,11 +157,19 @@ def run_smoke_test():
 
 		frappe.set_user(actor)
 		second_library = _qc(context, first, first["samples"][0], key, state="FAIL")
+		frappe.set_user(context["email"])
+		partial = next(p for p in project_qc.customer_projects(context["customer"]) if p["name"] == first["project"])
+		sample = next(s for b in partial["batches"] for s in b["samples"] if s["name"] == first["samples"][0])
+		assert sample["qc_status"] == "Pending" and [r["status"] for r in sample["results"]] == ["PASS"]
+		assert partial["sample_qc"] == {"PASS": 5, "FAIL": 0, "Pending": 3}
+		assert second_library not in str(partial)
+		frappe.set_user(actor)
 		project_qc.publish_library_qc("dna", second_library)
 		frappe.set_user(context["email"])
 		published_project = next(p for p in project_qc.customer_projects(context["customer"])
 			if p["name"] == first["project"])
 		assert (published_project["with_results"], published_project["published_libraries"]) == (6, 7)
+		assert published_project["sample_qc"] == {"PASS": 5, "FAIL": 1, "Pending": 2}
 		assert second_library in str(published_project)
 		frappe.set_user(actor)
 		other = f"OTHER-P2-{key}"

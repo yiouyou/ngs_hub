@@ -178,9 +178,17 @@
 		});
 		const suggestion = dialog.fields_dict.suggestion.$wrapper.attr("role", "status");
 		suggestion.text(__("Checking for an invoice suggestion..."));
-		call("suggest_payment_invoice", {name: bank.name}).then((candidate) => {
+		call("payment_invoice_candidates", {name: bank.name}).then((result) => {
+			const candidate = result?.suggestion;
 			if (!candidate?.invoice) {
-				suggestion.text(__("No unique invoice suggestion."));
+				const choices = result?.candidates || [];
+				if (!choices.length) {
+					suggestion.text(__("No invoice candidate."));
+					return;
+				}
+				const balances = choices.map(row => `${row.invoice} (${row.outstanding} ${bank.currency})`).join("; ");
+				suggestion.text(result.truncated ? __("First {0} candidates: {1}", [choices.length, balances])
+					: __("Candidates for review: {0}", [balances]));
 				return;
 			}
 			const basis = candidate.basis === "memo" ? __("Bank memo") : __("Amount match");

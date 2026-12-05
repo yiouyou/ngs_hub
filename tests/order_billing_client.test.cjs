@@ -51,26 +51,30 @@ test('FedEx fallback is opt-in and submitted for the selected shipment only', as
 
 test('billing controls are internal-only and cancelled orders cannot generate invoices', () => {
   const external = setup(['NGS External Customer']);
-  assert(!external.button('Generate Invoice') && !external.button('Adjust Order'));
+  assert(!external.button('Complete Order') && !external.button('Adjust Order') && !external.button('View Invoices'));
   const internal = setup();
-  assert.equal(internal.button('Generate Invoice').group, 'Invoices');
+  assert(!internal.button('Generate Invoice') && !internal.button('Complete Order'));
+  assert.equal(internal.button('View Invoices').group, 'Invoices');
   assert.equal(internal.button('Adjust Order').group, 'Actions');
-  const cancelled = setup(['NGS Internal Staff'], {status: 'Cancelled'});
-  assert(!cancelled.button('Generate Invoice') && !cancelled.button('Adjust Order'));
-  const submitted = setup(['NGS Internal Staff'], {docstatus: 1});
-  assert(submitted.button('Generate Invoice') && !submitted.button('Adjust Order'));
+  const cancelled = setup(['NGS Internal Staff'], {status: 'Cancelled', purchase_authorization: 'PO-TEST'});
+  assert(!cancelled.button('Complete Order') && !cancelled.button('Finalize Invoice') && !cancelled.button('Adjust Order'));
+  const submitted = setup(['NGS Internal Staff'], {docstatus: 1, status: 'Submitted', purchase_authorization: 'PO-TEST'});
+  assert(!submitted.button('Complete Order') && !submitted.button('Adjust Order'));
+  const archived = setup(['NGS Internal Staff'], {docstatus: 1, status: 'Completed', purchase_authorization: 'PO-TEST'});
+  assert(archived.button('Finalize Invoice') && archived.button('View Invoices'));
 });
 
 test('dirty order cannot generate or adjust from unsaved data', async () => {
-  const env = setup(); env.frm.is_dirty = () => true;
-  await env.button('Generate Invoice').click(); env.button('Adjust Order').click();
+  const env = setup(['NGS Internal Staff'], {status: 'In Progress', purchase_authorization: 'PO-TEST'});
+  env.frm.is_dirty = () => true;
+  await env.button('Complete Order').click(); env.button('Adjust Order').click();
   assert.equal(env.calls.length, 0); assert.equal(env.dialogs.length, 0); assert.equal(env.messages.length, 2);
 });
 
 test('invoice generation is POST, coalesces clicks and opens the archived record', async () => {
-  const env = setup();
-  const pending = env.button('Generate Invoice').click();
-  await env.button('Generate Invoice').click();
+  const env = setup(['NGS Internal Staff'], {status: 'In Progress', purchase_authorization: 'PO-TEST'});
+  const pending = env.button('Complete Order').click();
+  await env.button('Complete Order').click();
   assert.equal(env.calls.length, 1); assert.equal(env.calls[0].type, 'POST');
   assert.equal(env.calls[0].args.order_name, 'ORDER-TEST');
   env.succeed({name: 'INV-2026-00001'}); await pending;
@@ -79,7 +83,8 @@ test('invoice generation is POST, coalesces clicks and opens the archived record
 });
 
 test('failed invoice generation releases the client guard for a deliberate retry', async () => {
-  const env = setup(); const pending = env.button('Generate Invoice').click();
+  const env = setup(['NGS Internal Staff'], {status: 'In Progress', purchase_authorization: 'PO-TEST'});
+  const pending = env.button('Complete Order').click();
   env.fail(new Error('Missing invoice email')); await assert.rejects(pending, /Missing invoice email/);
   assert.equal(env.frm.__ngs_invoice_busy, false); assert.equal(env.routes.length, 0);
 });
@@ -121,8 +126,32 @@ test('final total is absent unless explicitly selected; failed adjustment keeps 
   const env = setup(); env.button('Adjust Order').click(); const dialog = env.dialogs[0];
   const pending = dialog.primary_action({items: [], reason: 'Correction'});
   assert(!Object.hasOwn(env.calls[0].args, 'final_total'));
+  assert(!Object.hasOwn(env.calls[0].args, 'catalog_item'));
   env.fail(new Error('Void invoice first')); await assert.rejects(pending, /Void invoice first/);
   assert.equal(dialog.disabled, false); assert(!dialog.hidden && !env.frm.reloaded);
+});
+
+test('adjustment selects active administrative catalog services and submits only service and quantity', async () => {
+  const env = setup(); env.button('Adjust Order').click(); const dialog = env.dialogs[0];
+  const service = dialog.fields.find(field => field.fieldname === 'catalog_service');
+  const quantity = dialog.fields.find(field => field.fieldname === 'catalog_quantity');
+  assert.equal(service.options, 'NGS Service Catalog');
+  assert.equal(service.get_query().filters.enabled, 1);
+  assert.equal(service.get_query().filters.project_type, 'Custom Project');
+  assert.equal(quantity.default, 1);
+  assert.equal(quantity.mandatory_depends_on, 'eval:doc.catalog_service');
+
+  const pending = dialog.primary_action({reason: 'Add administrative service', catalog_service: 'ADMIN-TEST',
+    catalog_quantity: 2.5, items: [{row_name: 'ROW1', quantity: 2}]});
+  const {method, type, args} = env.calls[0];
+  assert.equal(method, 'ngs_hub.api.order_adjustments.adjust_order');
+  assert.equal(type, 'POST');
+  assert.deepEqual(JSON.parse(args.catalog_item), {service: 'ADMIN-TEST', quantity: 2.5});
+  assert.deepEqual(JSON.parse(args.items), [
+    {name: 'ROW1', quantity: 2, use_price_override: 0, override_unit_price: 0},
+  ]);
+  env.succeed({}); await pending;
+  assert(dialog.hidden && env.frm.reloaded);
 });
 
 test('the staff adjustment sends a fixed discount separately from the after-discount target', async () => {

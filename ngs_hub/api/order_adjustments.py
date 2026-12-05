@@ -1,4 +1,4 @@
-"""Audited internal adjustments; quote documents and service specifications stay immutable."""
+"""Audited internal adjustments; quotes and saved service specifications stay immutable."""
 
 import json
 from copy import deepcopy
@@ -18,6 +18,11 @@ STORAGE_QUANTUM = Decimal("0.000000001")
 STORAGE_LIMIT = Decimal("1000000000000")
 FEE_PREFIX = "Sample processing fee: "
 _ADJUSTMENT_TOKEN = object()
+_ADMIN_SERVICE_GROUPS = {"Custom", "Data Analysis", "Sample Processing"}
+_CATALOG_REQUIREMENTS = (
+	"requires_species", "requires_depth", "requires_library_qc", "requires_onsite_address",
+	"requires_nuclei_extraction",
+)
 _EDITABLE_FIELDS = {"name", "quantity", "use_price_override", "override_unit_price"}
 _CONTROLLED_FIELDS = ("quantity", "use_price_override", "override_unit_price", "is_processing_fee")
 _SPEC_FIELDS = (
@@ -75,6 +80,13 @@ def is_controlled_adjustment(order):
 	return order.flags.get("order_adjustment_token") is _ADJUSTMENT_TOKEN
 
 
+def added_catalog_price(order, item):
+	addition = order.flags.get("catalog_adjustment_item")
+	if is_controlled_adjustment(order) and addition and addition[0] is item:
+		return addition[1]
+	return None
+
+
 def _is_fee(item):
 	return (
 		item.get("is_processing_fee") in (1, "1", True)
@@ -125,8 +137,10 @@ def validate_controlled_changes(order, previous, quote=None):
 		fields = _SPEC_FIELDS if controlled else (*_SPEC_FIELDS, *_CONTROLLED_FIELDS, *_PRICE_FIELDS)
 		for row in order.items:
 			if row.name not in old:
+				if added_catalog_price(order, row) is not None:
+					continue
 				if not _is_fee(row) or (row.get("shipment_charge_ref") and not controlled):
-					frappe.throw(_("Only an explicit processing fee may be added to a saved order."))
+					frappe.throw(_("New order rows must be added through an authorized adjustment."))
 				continue
 			if any(_controlled_value(row, field) != _controlled_value(old[row.name], field) for field in fields):
 				frappe.throw(_("Saved order billing and specifications cannot be changed directly. Use Adjust Order for quantities and manual prices."))
@@ -165,7 +179,7 @@ def validate_customer_discount(order):
 		frappe.throw(_("The discounted order total must be greater than zero."))
 
 
-def record_nonsequencing_pricing(item, previous=None):
+def record_nonsequencing_pricing(item, previous=None, *, catalog_price=None):
 	"""Keep recorded component rates and make any difference an explicit adjustment."""
 	if item.get("project_type") == SEQUENCING_READS:
 		return
@@ -185,7 +199,9 @@ def record_nonsequencing_pricing(item, previous=None):
 			if part["amount"] is not None:
 				part["amount"] = float(Decimal(str(part["unit_price"])) * Decimal(str(part["quantity"])))
 	else:
-		base = _number(previous.unit_price if previous else item.unit_price, "recorded unit price")
+		base = catalog_price if catalog_price is not None else _number(
+			previous.unit_price if previous else item.unit_price, "recorded unit price",
+		)
 		components = [{
 			"label": "Recorded service price" if previous else item.description or "Manual service price",
 			"quantity": float(quantity), "unit_price": float(base), "amount": float(base * quantity),
@@ -231,6 +247,9 @@ def _patch_items(order, items):
 		if "quantity" in value:
 			quantity = _stored_number(value["quantity"], "quantity")
 			if not quantity:
+				if frappe.db.get_value("NGS Project", {"intake_order_item": row.name, "docstatus": ["<", 2]},
+					"name", for_update=True):
+					frappe.throw(_("An order row linked to a live intake project cannot be removed."))
 				order.remove(row)
 				continue
 			row.quantity = float(quantity)
@@ -266,7 +285,7 @@ def allocate_final_total(items, final_total):
 		shares = [(target - fixed) * weight / sum(weights) for weight in weights]
 		amounts = [value.quantize(CENT, rounding=ROUND_FLOOR) for value in shares]
 		remaining = int((target - fixed - sum(amounts)) / CENT)
-		indices = sorted(range(len(rows)), key=lambda i: (-(shares[i] - amounts[i]), rows[i].name))
+		indices = sorted(range(len(rows)), key=lambda i: (-(shares[i] - amounts[i]), rows[i].name or ""))
 		for index in indices[:remaining]:
 			amounts[index] += CENT
 		for row, amount in zip(rows, amounts, strict=True):
@@ -280,7 +299,7 @@ def allocate_final_total(items, final_total):
 
 
 def _audit_state(order):
-	fields = ("name", "quote_item", "project_type", "description", "quantity", "is_processing_fee", "use_price_override",
+	fields = ("name", "quote_item", "service", "project_type", "description", "quantity", "is_processing_fee", "use_price_override",
 		"override_unit_price", "unit_price", "amount", "pricing_details", "shipment_charge_ref")
 	return {"total_amount": float(order_total(order)), "customer_discount_amount": float(customer_discount(order)), "items": [
 		{field: row.get(field) for field in fields} for row in order.items
@@ -313,6 +332,39 @@ def _append_fee(order, description, fee, shipment=None):
 	})
 
 
+def _append_catalog_item(order, catalog_item):
+	try:
+		value = frappe.parse_json(catalog_item) if isinstance(catalog_item, str) else catalog_item
+	except (ValueError, TypeError):
+		frappe.throw(_("Provide one catalog service and quantity."))
+	if not isinstance(value, dict) or set(value) - {"service", "quantity"}:
+		frappe.throw(_("Provide one catalog service and quantity."))
+	service = value.get("service")
+	if not isinstance(service, str) or not service.strip():
+		frappe.throw(_("Select a catalog service."))
+	quantity = _stored_number(value.get("quantity", 1), "quantity")
+	if not quantity:
+		frappe.throw(_("The new service quantity must be greater than zero."))
+
+	catalog = frappe.get_doc("NGS Service Catalog", service.strip())
+	catalog.check_permission("read")
+	if catalog.enabled not in (1, "1"):
+		frappe.throw(_("Select an active catalog service."))
+	if (
+		catalog.project_type != "Custom Project" or catalog.service_group not in _ADMIN_SERVICE_GROUPS
+		or any(catalog.get(field) not in (None, "", 0, "0") for field in _CATALOG_REQUIREMENTS)
+	):
+		frappe.throw(_("Select a fixed-price administrative service that requires no additional configuration."))
+	if not catalog.currency or catalog.currency != get_order_currency(order.get_doc_before_save()):
+		frappe.throw(_("The catalog service currency must match the saved order currency."))
+	price = _stored_number(catalog.unit_price, "catalog unit price")
+	row = order.append("items", {
+		"service": catalog.name, "project_type": catalog.project_type, "description": catalog.service_name,
+		"quantity": float(quantity), "details_snapshot_version": 1,
+	})
+	order.flags.catalog_adjustment_item = (row, price)
+
+
 def apply_shipment_fees(order, shipment, fees):
 	require_order_adjuster()
 	_check_adjustable(order)
@@ -333,7 +385,7 @@ def apply_shipment_fees(order, shipment, fees):
 
 @frappe.whitelist(methods=["POST"])
 def adjust_order(order_name, items=None, final_total=None, processing_fee=None, processing_description=None, reason=None,
-	customer_discount_amount=None):
+	customer_discount_amount=None, catalog_item=None):
 	require_order_adjuster()
 	if not isinstance(order_name, str) or not order_name.strip():
 		frappe.throw(_("A saved order is required."))
@@ -350,6 +402,8 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 	order.flags.order_adjustment_token = _ADJUSTMENT_TOKEN
 	try:
 		_patch_items(order, items)
+		if catalog_item is not None:
+			_append_catalog_item(order, catalog_item)
 		if fee:
 			_append_fee(order, FEE_PREFIX + ((processing_description or "").strip() or reason), fee)
 		if not order.items:
@@ -374,4 +428,5 @@ def adjust_order(order_name, items=None, final_total=None, processing_fee=None, 
 		_record_adjustment(order, before, after, reason)
 		return {"name": order.name, **after}
 	finally:
+		order.flags.pop("catalog_adjustment_item", None)
 		order.flags.pop("order_adjustment_token", None)

@@ -391,16 +391,15 @@ function add_order_billing_buttons(frm) {
 		frm.add_custom_button(__("Adjust Order"), () => show_order_adjustment(frm), __("Actions"));
 	}
 	const po_order = Boolean(frm.doc.purchase_authorization);
-	const can_finish = !po_order || ["Submitted", "In Review", "Accepted", "In Progress", "Completed"].includes(frm.doc.status);
-	if (frm.doc.docstatus !== 2 && frm.doc.status !== "Cancelled" && can_finish) {
-		const action = !po_order ? __("Generate Invoice") : frm.doc.status === "Completed"
-			? __("Finalize Invoice") : __("Complete Order");
+	const can_finish = po_order && ["Submitted", "In Review", "Accepted", "In Progress", "Completed"].includes(frm.doc.status);
+	if (can_finish && (frm.doc.docstatus === 0 || (frm.doc.docstatus === 1 && frm.doc.status === "Completed"))) {
+		const action = frm.doc.status === "Completed" ? __("Finalize Invoice") : __("Complete Order");
 		frm.add_custom_button(action, async () => {
 			if (!saved_order_required(frm) || frm.__ngs_invoice_busy) return;
 			frm.__ngs_invoice_busy = true;
 			try {
 				const response = await frappe.call({
-					method: po_order ? "ngs_hub.api.invoicing.complete_order" : "ngs_hub.api.invoicing.generate_invoice",
+					method: "ngs_hub.api.invoicing.complete_order",
 					type: "POST", args: { order_name: frm.doc.name }, freeze: true,
 					freeze_message: __("Finalizing order billing..."),
 				});
@@ -456,6 +455,14 @@ function show_order_adjustment(frm) {
 					{ fieldname: "use_price_override", fieldtype: "Check", label: __("Manual Price"), in_list_view: 1 },
 					{ fieldname: "override_unit_price", fieldtype: "Currency", label: __("Manual Unit Price"), precision: 9, in_list_view: 1 },
 				] },
+			{ fieldname: "catalog_service", fieldtype: "Link", options: "NGS Service Catalog", label: __("Add Catalog Service"),
+				get_query: () => ({ filters: { enabled: 1, project_type: "Custom Project",
+					service_group: ["in", ["Custom", "Data Analysis", "Sample Processing"]] } }),
+			},
+			{ fieldname: "catalog_quantity", fieldtype: "Float", label: __("New Service Quantity"), precision: 9,
+				default: 1, non_negative: 1, depends_on: "eval:doc.catalog_service",
+				mandatory_depends_on: "eval:doc.catalog_service",
+			},
 			{ fieldname: "processing_fee", fieldtype: "Currency", label: __("Sample Processing Fee"), default: 0 },
 			{ fieldname: "processing_description", fieldtype: "Small Text", label: __("Processing Description") },
 			{ fieldname: "customer_discount_amount", fieldtype: "Currency", label: __("Customer Discount (USD)"),
@@ -479,6 +486,9 @@ function show_order_adjustment(frm) {
 					processing_fee: values.processing_fee || 0,
 					processing_description: values.processing_description || "",
 				};
+				if (values.catalog_service) {
+					args.catalog_item = JSON.stringify({ service: values.catalog_service, quantity: values.catalog_quantity });
+				}
 				if (values.set_final_total) args.final_total = values.final_total;
 				if (Number(values.customer_discount_amount || 0) !== Number(frm.doc.customer_discount_amount || 0)) {
 					args.customer_discount_amount = values.customer_discount_amount || 0;

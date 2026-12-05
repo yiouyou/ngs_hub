@@ -41,6 +41,11 @@ def run_local_simulation():
 		):
 			context, order, key = _setup()
 			_config(order.customer, "Portal")
+			frappe.db.set_value("NGS Order", order.name, "purchase_authorization", None)
+			_rejected(frappe.ValidationError, invoicing.generate_invoice, order.name)
+			_rejected(frappe.ValidationError, invoicing.complete_order, order.name)
+			assert not frappe.db.exists("NGS Invoice", {"order": order.name})
+			frappe.db.set_value("NGS Order", order.name, "purchase_authorization", order.purchase_authorization)
 			sample = _receive(order, "P3-TEST-" + key, [1])["samples"][0]
 			label = _label(order, "P3-RETURN-" + key, [sample])
 			frappe.db.set_value("NGS Order", order.name, "po_commitment", "398.99")
@@ -63,6 +68,10 @@ def run_local_simulation():
 			assert result["completion_status"] == "Invoiced" and result["total_amount"] == 541
 			assert invoicing.complete_order(order.name)["name"] == invoice.name
 			assert frappe.db.count("NGS Invoice", {"order": order.name}) == 1
+			task = invoice_delivery._handoff_name(invoice)
+			assert frappe.db.get_value("ToDo", task, "status") == "Open"
+			assert frappe.db.get_value("ToDo", task, "allocated_to") == "Administrator"
+			assert frappe.db.count("ToDo", {"reference_type": "NGS Invoice", "reference_name": invoice.name}) == 1
 			content = invoicing._stored_pdf(invoice)
 			assert invoice.pdf_url.startswith("/private/files/") and PdfReader(io.BytesIO(content)).pages
 			_rejected(frappe.ValidationError, invoicing.resend_invoice, invoice.name)
@@ -72,6 +81,7 @@ def run_local_simulation():
 			event = invoice_delivery.record_portal_submission(*args)
 			attempt = event["open_attempt"]
 			assert event["status"] == "Submitted" and event == invoice_delivery.record_portal_submission(*args)
+			assert frappe.db.get_value("ToDo", task, "status") == "Closed"
 			_rejected(frappe.ValidationError, invoice_delivery.record_portal_submission, invoice.name, "conflict")
 			_rejected(frappe.PermissionError, frappe.delete_doc, invoice_delivery.EVENT, attempt, ignore_permissions=True)
 			frappe.set_user(context["email"])
@@ -81,6 +91,7 @@ def run_local_simulation():
 			assert invoice_delivery.record_portal_decision(
 				invoice.name, attempt, "Rejected", "reject-1", "Synthetic rejected receipt",
 			)["status"] == "Rejected"
+			assert frappe.db.get_value("ToDo", task, "status") == "Open"
 			assert not frappe.db.get_value("NGS Invoice", invoice.name, "delivery_succeeded_at")
 			second = invoice_delivery.record_portal_submission(invoice.name, "submit-2")["open_attempt"]
 			args = (invoice.name, second, "Accepted", "accept-2")
@@ -97,6 +108,7 @@ def run_local_simulation():
 			with patch.object(frappe.db, "table_exists", return_value=False):
 				_rejected(frappe.ValidationError, invoicing._assert_unallocated, invoice)
 			assert invoicing.void_invoice(invoice.name, "Synthetic reissue")["status"] == "Void"
+			assert frappe.db.get_value("ToDo", task, "status") == "Cancelled"
 			assert invoicing._stored_pdf(frappe.get_doc("NGS Invoice", invoice.name)) == content
 			_rejected(frappe.ValidationError, invoice_delivery.record_portal_submission, invoice.name, "no-write")
 

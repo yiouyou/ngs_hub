@@ -123,7 +123,7 @@ def _date(value, date_format="ISO"):
 		frappe.throw(_("Invalid posting date for the selected date format."))
 
 
-def _parse_csv(account_key, csv_text, column_mapping, currency, date_format):
+def _parse_csv(account_key, csv_text, column_mapping, currency, date_format, *, statement_sha256=None):
 	account_key = _text(account_key, _("bank account alias"), 100, required=True)
 	if not re.fullmatch(r"[a-z][a-z0-9_-]{0,99}", account_key):
 		frappe.throw(_("Use a lowercase bank account alias, not the bank account number."))
@@ -150,7 +150,7 @@ def _parse_csv(account_key, csv_text, column_mapping, currency, date_format):
 	currency = _currency(currency) if currency else ""
 	if not isinstance(date_format, str) or date_format not in _DATE_FORMATS:
 		frappe.throw(_("Select ISO, MDY or DMY as the bank date format."))
-	file_hash = hashlib.sha256(encoded).hexdigest()
+	file_hash = statement_sha256 or hashlib.sha256(encoded).hexdigest()
 	source = {
 		"bank_account_key": account_key,
 		"file_sha256": file_hash,
@@ -275,7 +275,18 @@ def _classify_rows(source, rows, *, current=False):
 def preview_bank_csv(bank_account_key, csv_text, column_mapping, currency=None, date_format="ISO"):
 	"""Validate text and mapping without creating any records."""
 	_require_staff()
-	source, rows = _parse_csv(bank_account_key, csv_text, column_mapping, currency, date_format)
+	return _preview_statement(*_parse_csv(bank_account_key, csv_text, column_mapping, currency, date_format))
+
+
+def _assert_statement_account(source, *, current=False):
+	if frappe.db.get_value(BANK_IMPORT, {
+		"file_sha256": source["file_sha256"], "bank_account_key": ["!=", source["bank_account_key"]],
+	}, "name", for_update=current):
+		frappe.throw(_("This statement has already been imported under a different bank account alias."))
+
+
+def _preview_statement(source, rows):
+	_assert_statement_account(source)
 	if existing := frappe.db.get_value(
 		BANK_IMPORT, source["name"], ["column_mapping", "date_format", "default_currency"], as_dict=True,
 	):
@@ -302,11 +313,16 @@ def import_bank_csv(bank_account_key, csv_text, column_mapping, currency=None, d
 	source, rows = _parse_csv(bank_account_key, csv_text, column_mapping, currency, date_format)
 	if expected_sha256 is not None and expected_sha256 != source["file_sha256"]:
 		frappe.throw(_("The CSV changed after preview. Preview it again before importing."))
+	return _import_statement(source, rows)
+
+
+def _import_statement(source, rows):
 	savepoint = "bank_import_" + uuid4().hex
 	frappe.db.savepoint(savepoint)
 	try:
 		# Serialize imports independently of allocation writes so overlapping no-ID rows are flagged.
 		frappe.db.get_value("DocType", BANK_IMPORT, "name", for_update=True)
+		_assert_statement_account(source, current=True)
 		if frappe.db.get_value(BANK_IMPORT, source["name"], "name", for_update=True):
 			doc = frappe.get_doc(BANK_IMPORT, source["name"], for_update=True)
 			_assert_same_source(doc, source)
@@ -434,6 +450,10 @@ def verify_bank_transaction(name, customer, reason, is_prepayment, scope_po=None
 	payment.update({**values, "verified_by": frappe.session.user, "verified_at": now_datetime()})
 	payment.flags.ledger_token = _VERIFY_TOKEN
 	payment.save(ignore_permissions=True)
+	if values["is_prepayment"]:
+		from ngs_hub.api.prepayments import queue_customer_prepayment
+
+		queue_customer_prepayment(customer.name, payment.currency)
 	return {"name": payment.name, "verified_customer": payment.verified_customer, "replayed": False}
 
 
@@ -496,34 +516,50 @@ def _memo_has_reference(memo, reference):
 @frappe.whitelist()
 def suggest_payment_invoice(name):
 	"""Return at most one candidate. Reference or amount never assigns the payer or posts payment."""
+	return payment_invoice_candidates(name)["suggestion"]
+
+
+@frappe.whitelist(methods=["POST"])
+def payment_invoice_candidates(name):
+	"""Show unresolved matches for staff review without assigning or moving any funds."""
 	_require_staff()
 	payment = _checked_doc(BANK_TRANSACTION, name)
+	empty = {"suggestion": None, "candidates": [], "truncated": False}
 	if not payment.verified_customer:
-		return None
+		return empty
 	_checked_doc("NGS Customer", payment.verified_customer)
 	available = payment_unallocated(payment.name)
 	if available <= 0 or _date(payment.posting_date) > _date(today()):
-		return None
+		return empty
 	invoices = [row for row in frappe.get_list(
 		INVOICE, filters={"customer": payment.verified_customer, "currency": payment.currency, "status": "Issued"},
-		fields=["name", "customer", "order", "currency", "po_number", "total_amount"], limit_page_length=0,
+		fields=["name", "customer", "order", "currency", "po_number", "total_amount"],
+		limit_page_length=0, order_by="issue_date asc, name asc",
 	) if _scope_matches(payment, row)]
 	referenced = [
 		row for row in invoices if any(_memo_has_reference(payment.memo or "", ref) for ref in (row.name, row.po_number))
 	]
-	move = frappe.qb.DocType(PAYMENT_ALLOCATION)
 	candidates = referenced or invoices
-	if not candidates or len(referenced) > 1:
-		return None
+	if not candidates:
+		return empty
+	move = frappe.qb.DocType(PAYMENT_ALLOCATION)
 	allocations = dict(frappe.qb.from_(move).select(move.invoice, Sum(move.amount))
 		.where(move.invoice.isin([row.name for row in candidates])).groupby(move.invoice).run())
-	matches = []
+	matches, open_balances = [], []
 	for row in candidates:
 		outstanding = _amount(row.total_amount) - Decimal(str(allocations.get(row.name, 0)))
-		if (referenced and outstanding > 0) or outstanding == available:
-			matches.append({"invoice": row.name, "basis": "memo" if referenced else "amount",
-				"outstanding": str(outstanding.quantize(_CENT))})
-	return matches[0] if len(matches) == 1 else None
+		if outstanding <= 0:
+			continue
+		entry = {"invoice": row.name, "outstanding": str(outstanding.quantize(_CENT))}
+		if referenced or outstanding == available:
+			matches.append({**entry, "basis": "memo" if referenced else "amount"})
+		else:
+			open_balances.append({**entry, "basis": "open_balance"})
+	choices = matches or open_balances
+	return {
+		"suggestion": matches[0] if len(matches) == 1 and len(referenced) <= 1 else None,
+		"candidates": choices[:20], "truncated": len(choices) > 20,
+	}
 
 
 def _movement_response(doc, *, replayed=False):
@@ -541,12 +577,16 @@ def lock_payment_ledger():
 	frappe.db.get_value("DocType", PAYMENT_ALLOCATION, "name", for_update=True)
 
 
-def _write_movement(name, invoice, amount, request_key, reason, *, reverses=None):
+def _write_movement(name, invoice, amount, request_key, reason, *, reverses=None, automatic=False):
 	lock_payment_ledger()
 	# After the ledger gate, take Bank Transaction -> Invoice before looking at balances.
 	payment = _checked_doc(BANK_TRANSACTION, name, lock=True)
 	target = _checked_doc(INVOICE, invoice, "write", lock=True)
 	_checked_doc("NGS Customer", target.customer)
+	if automatic and frappe.db.get_value(PAYMENT_ALLOCATION, {
+		"bank_transaction": payment.name, "invoice": target.name, "movement_type": "Reverse",
+	}, "name", for_update=True):
+		frappe.throw(_("A reversed payment cannot be reapplied automatically."))
 	request_key = _text(request_key, _("request key"), 140, required=True)
 	reason = _text(reason, _("reason"), 2000, required=True, multiline=True)
 	move_name = _key("PAY-MOV-", payment.name, request_key)

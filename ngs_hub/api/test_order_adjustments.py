@@ -11,7 +11,7 @@ from unittest.mock import patch
 import frappe
 from frappe.model.document import Document
 
-from ngs_hub.api import invoicing, order_adjustments
+from ngs_hub.api import invoicing, order_adjustments, purchase_authorization
 from ngs_hub.api.pricing_snapshot import create_pricing_snapshot, get_recorded_breakdown
 from ngs_hub.ngs_hub.doctype.ngs_order.ngs_order import NGSOrder
 
@@ -34,7 +34,12 @@ class TestOrderAdjustments(TestCase):
 			} for name, quantity, price in (("ROW-A", 3, 100), ("ROW-B", 1, 50))],
 		})
 		cls.customer_template = frappe.get_doc({"doctype": "NGS Customer", "name": "CUSTOMER-TEST"})
-		for doc in (cls.template, *cls.template.items, cls.customer_template):
+		cls.catalog_template = frappe.get_doc({
+			"doctype": "NGS Service Catalog", "name": "ADMIN-TEST", "enabled": 1,
+			"service_name": "Administrative service", "service_group": "Custom", "project_type": "Custom Project",
+			"currency": "USD", "unit_price": 50,
+		})
+		for doc in (cls.template, *cls.template.items, cls.customer_template, cls.catalog_template):
 			doc.meta.get_valid_fields()
 		for row in cls.template.items:
 			row.pricing_details = create_pricing_snapshot(row, [{
@@ -45,6 +50,9 @@ class TestOrderAdjustments(TestCase):
 	def setUp(self):
 		self.order = deepcopy(self.template)
 		self.customer = deepcopy(self.customer_template)
+		self.catalog = deepcopy(self.catalog_template)
+		self.po = None
+		self.intake_project_status = None
 		self.quote = frappe._dict(customer=self.customer.name, items=deepcopy(self.order.items))
 		for row in self.quote.get("items"):
 			row.name = row.quote_item
@@ -57,6 +65,7 @@ class TestOrderAdjustments(TestCase):
 		self.patch(frappe, "session", self.session)
 		self.patch(frappe, "get_roles", side_effect=lambda user: self.roles)
 		self.lookup = self.patch(frappe.db, "get_value", side_effect=self.get_value)
+		self.patch(frappe.db, "get_single_value", return_value="USD")
 		self.documents = self.patch(frappe, "get_doc", side_effect=self.get_doc)
 		self.patch(frappe, "get_cached_doc", return_value=self.quote)
 		self.permissions = self.patch(Document, "check_permission", autospec=True, side_effect=self.check_permission)
@@ -86,6 +95,21 @@ class TestOrderAdjustments(TestCase):
 			return self.order.name
 		if doctype == "NGS Invoice":
 			return None
+		if doctype == "NGS Project":
+			self.assertEqual(set(name), {"intake_order_item", "docstatus"})
+			self.assertEqual((name["docstatus"], field), (["<", 2], "name"))
+			self.assertTrue(kwargs.get("for_update"))
+			if name["intake_order_item"] == "ROW-A" and self.intake_project_status in (0, 1):
+				return "PROJECT-TEST"
+			return None
+		if doctype == purchase_authorization.AUTH:
+			self.assertEqual((name, field), (self.po.name, "*"))
+			self.assertTrue(kwargs.get("for_update"))
+			return self.po
+		if doctype == "NGS Service Catalog" and field == "currency":
+			return "USD"
+		if doctype == "NGS Quote Item" and field == "service":
+			return None
 		self.assertEqual((doctype, field), ("NGS Quote Item", "unit_price"))
 		return {"QUOTE-ROW-A": 100, "QUOTE-ROW-B": 50}[name]
 
@@ -94,11 +118,17 @@ class TestOrderAdjustments(TestCase):
 			self.assertEqual(name, self.order.name)
 			self.assertTrue(kwargs.get("for_update"))
 			return self.order
+		if doctype == "NGS Service Catalog":
+			if name != self.catalog.name:
+				raise frappe.DoesNotExistError(name)
+			return self.catalog
 		self.assertEqual((doctype, name), ("NGS Customer", self.customer.name))
 		return self.customer
 
 	def check_permission(self, doc, permission):
-		self.assertIn((doc.doctype, permission), (("NGS Order", "write"), ("NGS Customer", "read")))
+		self.assertIn((doc.doctype, permission), (
+			("NGS Order", "write"), ("NGS Customer", "read"), ("NGS Service Catalog", "read"),
+		))
 		if self.denied == doc.doctype:
 			raise frappe.PermissionError("Denied")
 
@@ -112,6 +142,130 @@ class TestOrderAdjustments(TestCase):
 	def adjust(self, **kwargs):
 		return order_adjustments.adjust_order(self.order.name, reason="Failed sample review", **kwargs)
 
+	def add_catalog_service(self, **kwargs):
+		return self.adjust(catalog_item={"service": self.catalog.name}, **kwargs)
+
+	def set_purchase_authorization(self, kind, services, ceiling=500):
+		self.po = frappe._dict(
+			name="PO-TEST", kind=kind, status="Active", customer=self.order.customer, quote=self.order.quote,
+			currency="USD", valid_from="2026-01-01", valid_until="2026-12-31", used_amount=400,
+			ceiling=ceiling, authorized_services=services, po_number="PO-001",
+		)
+		self.order.update({"purchase_authorization": self.po.name, "po_commitment": 350,
+			"po_number": self.po.po_number, "no_po_available": 0})
+		self.order.items[0].service = self.order.items[1].service = "SAVED-SERVICE"
+
+	def test_catalog_service_is_priced_snapshotted_and_audited_without_changing_saved_lines(self):
+		before = [row.as_dict() for row in self.order.items]
+		result = self.adjust(catalog_item=json.dumps({"service": self.catalog.name, "quantity": 2.5}))
+		row = self.order.items[-1]
+		self.assertEqual([item.as_dict() for item in self.order.items[:2]], before)
+		self.assertEqual((row.service, row.project_type, row.description), (
+			self.catalog.name, "Custom Project", self.catalog.service_name,
+		))
+		self.assertFalse(row.quote_item or row.is_processing_fee or row.get("use_price_override"))
+		self.assertEqual((row.quantity, row.unit_price, row.amount, result["total_amount"]), (2.5, 50, 125, 475))
+		self.assertEqual(get_recorded_breakdown(row)[0]["amount"], 125)
+		self.save.assert_called_once()
+		self.audit.assert_called_once()
+		payload = json.loads(unescape(self.audit.call_args.args[2].split("<pre>", 1)[1].removesuffix("</pre>")))
+		self.assertEqual((len(payload["before"]["items"]), payload["after"]["items"][-1]["service"]), (2, self.catalog.name))
+		self.assertNotIn("catalog_adjustment_item", self.order.flags)
+
+	def test_catalog_addition_and_final_total_keep_catalog_base_and_handle_unnamed_row_tie(self):
+		result = self.add_catalog_service(items=[{"name": "ROW-A", "quantity": 0}], final_total=99.99)
+		row = self.order.items[-1]
+		self.assertEqual(result["total_amount"], 99.99)
+		self.assertEqual(row.quantity, 1)
+		self.assertEqual([part["amount"] for part in get_recorded_breakdown(row)], [50, 0])
+		self.assertEqual(self.order.items[0].amount, 49.99)
+
+	def test_catalog_addition_can_replace_all_quoted_rows_and_accepts_explicit_zero_rate(self):
+		self.catalog.unit_price = 0
+		quote = [row.as_dict() for row in self.quote.get("items")]
+		result = self.add_catalog_service(items=[{"name": row.name, "quantity": 0} for row in self.order.items])
+		self.assertEqual(len(self.order.items), 1)
+		self.assertEqual(self.order.items[0].service, self.catalog.name)
+		self.assertEqual(result["total_amount"], 0)
+		self.assertEqual([row.as_dict() for row in self.quote.get("items")], quote)
+
+	def test_catalog_requires_one_valid_service_and_positive_quantity_and_rejects_forgery(self):
+		for invalid in (
+			"{", [], {}, {"service": []}, {"service": " "},
+			*({"service": self.catalog.name, field: 1} for field in ("unit_price", "override_unit_price", "quote_item",
+				"shipment_charge_ref", "is_processing_fee", "project_type")),
+			*({"service": self.catalog.name, "quantity": quantity} for quantity in (0, -1, True, "NaN", 0.0000000001)),
+		):
+			with self.subTest(invalid=invalid), self.assertRaises(frappe.ValidationError):
+				self.adjust(catalog_item=invalid)
+		with self.assertRaises(frappe.DoesNotExistError):
+			self.adjust(catalog_item={"service": "MISSING"})
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
+	def test_catalog_rejects_inactive_or_ineligible_services_and_unpriced_or_foreign_currency(self):
+		for field, value in (("enabled", 0), ("service_group", "Wetlab"), ("project_type", None),
+			("requires_onsite_address", 1), ("currency", "CAD"), ("unit_price", None), ("unit_price", -1)):
+			self.catalog = deepcopy(self.catalog_template)
+			self.catalog.set(field, value)
+			with self.subTest(field=field, value=value), self.assertRaises(frappe.ValidationError):
+				self.add_catalog_service()
+		self.assertEqual(len(self.order.items), 2)
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
+	def test_catalog_read_permission_and_saved_order_permissions_are_required(self):
+		for doctype in ("NGS Order", "NGS Customer", "NGS Service Catalog"):
+			self.denied = doctype
+			with self.subTest(doctype=doctype), self.assertRaises(frappe.PermissionError):
+				self.add_catalog_service()
+		self.assertEqual(len(self.order.items), 2)
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
+	def test_direct_catalog_insert_is_blocked_even_with_posted_catalog_flags(self):
+		self.order._doc_before_save = deepcopy(self.order)
+		row = self.order.append("items", {"service": self.catalog.name, "project_type": "Custom Project", "quantity": 1})
+		self.order.flags.catalog_adjustment_item = (row, Decimal(0))
+		self.order.flags.order_adjustment_token = "posted-token"
+		with self.assertRaises(frappe.ValidationError):
+			self.order.validate()
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
+	def test_catalog_addition_reuses_po_scope_and_reserves_only_final_amount(self):
+		for kind in ("Standard", "Blanket"):
+			self.order = deepcopy(self.template)
+			self.set_purchase_authorization(kind, f"SAVED-SERVICE\n{self.catalog.name}", ceiling=440)
+			with self.subTest(kind=kind), patch.object(purchase_authorization, "today", return_value="2026-06-12"), \
+				patch.object(frappe.db, "set_value") as write:
+				result = self.add_catalog_service(final_total=390)
+				self.assertEqual((result["total_amount"], self.order.po_commitment), (390, 390))
+				write.assert_called_once_with(purchase_authorization.AUTH, self.po.name, "used_amount",
+					Decimal("440.00"), update_modified=False)
+
+	def test_catalog_addition_outside_po_scope_or_ceiling_is_not_persisted_or_audited(self):
+		for kind in ("Standard", "Blanket"):
+			for services, ceiling, message in (("SAVED-SERVICE", 1000, "scope"),
+				(f"SAVED-SERVICE\n{self.catalog.name}", 449.99, "limit")):
+				self.order = deepcopy(self.template)
+				self.set_purchase_authorization(kind, services, ceiling)
+				with self.subTest(kind=kind, message=message), \
+					patch.object(purchase_authorization, "today", return_value="2026-06-12"), \
+					self.assertRaisesRegex(frappe.ValidationError, message):
+					self.add_catalog_service()
+				self.assertEqual(self.order.po_commitment, 350)
+				self.assertNotIn("catalog_adjustment_item", self.order.flags)
+		self.audit.assert_not_called()
+
+	def test_catalog_addition_checks_invoice_before_saving(self):
+		with patch.object(invoicing, "assert_order_invoice_unchanged", side_effect=frappe.ValidationError("Void invoice")) as guard:
+			with self.assertRaisesRegex(frappe.ValidationError, "Void invoice"):
+				self.add_catalog_service()
+			guard.assert_called_once_with(self.order)
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
 	def test_internal_authorization_rejects_guest_disabled_website_and_unprivileged_users(self):
 		for user, enabled, kind, roles in (
 			("Guest", 1, "System User", self.roles),
@@ -121,7 +275,7 @@ class TestOrderAdjustments(TestCase):
 		):
 			self.session.user, self.enabled, self.user_type, self.roles = user, enabled, kind, roles
 			with self.subTest(user=user, enabled=enabled, kind=kind), self.assertRaises(frappe.PermissionError):
-				self.adjust()
+				self.add_catalog_service()
 		self.documents.assert_not_called()
 		self.save.assert_not_called()
 
@@ -156,6 +310,21 @@ class TestOrderAdjustments(TestCase):
 	def test_explicit_zero_quantity_removes_and_does_not_recopy_quote_rows(self):
 		result = self.adjust(items=[{"name": "ROW-A", "quantity": 0}])
 		self.assertEqual([(row["name"], row["amount"]) for row in result["items"]], [("ROW-B", 50)])
+
+	def test_cannot_remove_row_linked_to_live_intake_project(self):
+		for status in (0, 1):
+			self.intake_project_status = status
+			with self.subTest(status=status), self.assertRaisesRegex(frappe.ValidationError, "live intake project"):
+				self.add_catalog_service(items=[{"name": "ROW-A", "quantity": 0}])
+			self.assertEqual([row.name for row in self.order.items], ["ROW-A", "ROW-B"])
+		self.save.assert_not_called()
+		self.audit.assert_not_called()
+
+		result = self.adjust(items=[{"name": "ROW-A", "quantity": 2}, {"name": "ROW-B", "quantity": 0}])
+		self.assertEqual([(row["name"], row["quantity"]) for row in result["items"]], [("ROW-A", 2)])
+		self.intake_project_status = 2
+		result = self.add_catalog_service(items=[{"name": "ROW-A", "quantity": 0}])
+		self.assertEqual([row["service"] for row in result["items"]], [self.catalog.name])
 
 	def test_removing_all_rows_requires_an_explicit_fee(self):
 		with self.assertRaises(frappe.ValidationError):

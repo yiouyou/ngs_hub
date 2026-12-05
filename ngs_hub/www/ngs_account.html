@@ -1239,12 +1239,13 @@ frappe.ready(() => {
                 ${returnOptions(sample.return_requested || 'Unconfirmed')}
               </select>
             </label>` : ''}
+            ${sample.qc_status === 'Pending' || !sample.results.length ? '<span class="ngs-muted">QC pending</span>' : ''}
             ${sample.results.length ? `<ul>${sample.results.map((result) => `
               <li>
                 ${escape(result.name)} · <strong>${escape(result.status)}</strong> · ${escape(resultTime(result.published_at))}
                 ${result.report ? ` · <a href="${escape(result.report)}">QC report</a>` : ''}
                 ${result.figure ? ` · <a href="${escape(result.figure)}">QC figure</a>` : ''}
-              </li>`).join('')}</ul>` : '<span class="ngs-muted">QC pending</span>'}
+              </li>`).join('')}</ul>` : ''}
             ${sample.deliverables?.length ? `<ul>${sample.deliverables.map((file) => `
               <li><a href="${escape(file.download)}">Download deliverable: ${escape(file.reference)}</a></li>`).join('')}</ul>` : ''}
             ${sample.return_shipment ? `<span>Return: ${escape(sample.return_shipment.status)} · ${escape(sample.return_shipment.reference)}</span>` : ''}
@@ -1263,7 +1264,12 @@ frappe.ready(() => {
           <div class="ngs-detail-grid">
             <div class="ngs-detail-field"><span>Project type</span>${escape(project.class_type || '')}</div>
             ${project.order ? `<div class="ngs-detail-field"><span>Order</span>${escape(project.order)}</div>` : ''}
-            <div class="ngs-detail-field"><span>QC pending</span>${escape(project.pending)}</div>
+            ${project.sample_qc ? `
+              <div class="ngs-detail-field"><span>Samples: QC PASS</span>${escape(project.sample_qc.PASS)}</div>
+              <div class="ngs-detail-field"><span>Samples: QC FAIL</span>${escape(project.sample_qc.FAIL)}</div>
+              <div class="ngs-detail-field"><span>Samples: QC Pending</span>${escape(project.sample_qc.Pending)}</div>
+            ` : `<div class="ngs-detail-field"><span>Samples without QC results</span>${escape(project.pending)}</div>`}
+            <div class="ngs-detail-field"><span>Samples with QC results</span>${escape(project.with_results)}</div>
             <div class="ngs-detail-field"><span>Published library results</span>${escape(project.published_libraries)}</div>
             ${project.expected == null ? '' : `<div class="ngs-detail-field"><span>Expected samples</span>${escape(project.expected)}</div>`}
           </div>

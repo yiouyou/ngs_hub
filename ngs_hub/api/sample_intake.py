@@ -1,4 +1,4 @@
-"""Confirm a received shipment against an authorized order line."""
+"""Record physical arrivals and confirm receipts against authorized order lines."""
 
 import json
 
@@ -12,15 +12,20 @@ from ngs_hub.api.purchase_authorization import AUTH, check_use, fingerprint, mon
 PROJECT = "NGS Project"
 TRANSFER = "NGS Sample Transfer"
 SAMPLE = "NGS Sample Info"
+ARRIVAL = "NGS Intake Arrival"
 OPEN_ORDERS = {"Submitted", "In Review", "Accepted", "In Progress"}
 CLASSES = {"DNAseq", "RNAseq", "SingleCell", "Meta"}
 MODES = {"Mail", "Onsite", "Pickup", "Dropoff"}
 RETURN_CHOICES = {"Unconfirmed", "Yes", "No"}
 
 
-def _staff_order(order_name, *, for_update=False):
+def _require_intake_staff():
 	if not {"NGS Internal Staff", "System Manager"}.intersection(frappe.get_roles()):
 		frappe.throw(_("Only authorized lab staff can register samples."), frappe.PermissionError)
+
+
+def _staff_order(order_name, *, for_update=False):
+	_require_intake_staff()
 	order = frappe.get_doc("NGS Order", order_name, for_update=for_update)
 	order.check_permission("write")
 	return order
@@ -51,7 +56,7 @@ def _samples(raw):
 		if key in out:
 			frappe.throw(_("Repeated sample ID: {0}").format(key))
 		return_requested = entry.get("return_requested") or "Unconfirmed"
-		if return_requested not in RETURN_CHOICES:
+		if not isinstance(return_requested, str) or return_requested not in RETURN_CHOICES:
 			frappe.throw(_("Invalid return selection."))
 		out[key] = {"name": _text(entry.get("name") or key, _("Sample name")),
 			"return_requested": return_requested}
@@ -106,10 +111,92 @@ def _receipt_summary(transfer, *, reused=False):
 	return {"project": transfer.project, "transfer": transfer.name, "samples": samples, "reused": reused}
 
 
+def _arrival_details(shipment_reference, samples, mode, tracking_number, carrier):
+	if not isinstance(mode, str) or mode not in MODES:
+		frappe.throw(_("Select a supported receipt mode."))
+	shipment = _text(shipment_reference, _("Shipment reference"))
+	tracking = _text(tracking_number, _("Tracking number")) if tracking_number else None
+	carrier = _text(carrier, _("Carrier")) if carrier else None
+	return shipment, _samples(samples), mode, tracking, carrier
+
+
+def _lock_arrival_queue():
+	# A direct receipt and a queued arrival must not create records for the same reference.
+	frappe.db.get_value("DocType", ARRIVAL, "name", for_update=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def record_arrival(shipment_reference, samples, mode="Mail", tracking_number=None, carrier=None, customer=None):
+	"""Log an unlinked physical receipt; the custody reference is its retry key."""
+	_require_intake_staff()
+	if not frappe.has_permission(ARRIVAL, "read"):
+		frappe.throw(_("You do not have access to the intake queue."), frappe.PermissionError)
+	shipment, items, mode, tracking, carrier = _arrival_details(
+		shipment_reference, samples, mode, tracking_number, carrier)
+	customer = _text(customer, _("Customer")) if customer else None
+	if customer:
+		frappe.get_doc("NGS Customer", customer).check_permission("read")
+	sample_data = json.dumps([{"id": key, **items[key]} for key in sorted(items)], sort_keys=True)
+	name = f"ARR-{fingerprint(shipment)}"
+	details = {"shipment_reference": shipment, "samples_json": sample_data, "mode": mode,
+		"tracking_number": tracking, "carrier": carrier, "customer": customer}
+	_lock_arrival_queue()
+	if not frappe.db.get_value(ARRIVAL, name, "name", for_update=True):
+		if frappe.db.get_value(TRANSFER, {"intake_batch_ref": shipment}, "name", for_update=True):
+			frappe.throw(_("This custody reference is already recorded on an order."))
+		frappe.get_doc({"doctype": ARRIVAL, **details, "received_at": now_datetime(),
+			"status": "Unlinked"}).insert(ignore_permissions=True, set_name=name)
+	arrival = frappe.get_doc(ARRIVAL, name, for_update=True)
+	arrival.check_permission("read")
+	if any((arrival.get(field) or None) != value for field, value in details.items()):
+		frappe.throw(_("This custody reference was already recorded with different details."))
+	return {"name": arrival.name}
+
+
+@frappe.whitelist(methods=["POST"])
+def claim_arrival(arrival_name, order_name, order_item, expected_samples=None, class_type=None):
+	"""Release the recorded receipt to one explicitly selected order line."""
+	_require_intake_staff()
+	_lock_arrival_queue()
+	arrival = frappe.get_doc(ARRIVAL, _text(arrival_name, _("Intake arrival")), for_update=True)
+	arrival.check_permission("read")
+	order = _staff_order(_text(order_name, _("Order")), for_update=True)
+	if arrival.customer and arrival.customer != order.customer:
+		frappe.throw(_("The arrival and Order belong to different customers."), frappe.PermissionError)
+	claimed = arrival.status == "Claimed"
+	if claimed and (arrival.claimed_order != order.name or arrival.claimed_order_item != order_item):
+		frappe.throw(_("This arrival was already claimed by another order line."))
+	if (claimed and not arrival.claimed_transfer) or (not claimed and arrival.status != "Unlinked"):
+		frappe.throw(_("This arrival is not in a claimable state."))
+
+	receipt = _arrival_details(arrival.shipment_reference, arrival.samples_json,
+		arrival.mode, arrival.tracking_number, arrival.carrier)
+	frappe.db.savepoint("ngs_claim_arrival")
+	try:
+		result = _confirm_receipt(order, order_item, receipt, _expected(expected_samples), class_type,
+			arrival=arrival)
+		if not claimed:
+			arrival.db_set({"status": "Claimed", "claimed_order": order.name, "claimed_order_item": order_item,
+				"claimed_transfer": result["transfer"], "claimed_at": now_datetime(), "claimed_by": frappe.session.user})
+		return result
+	except Exception:
+		frappe.db.rollback(save_point="ngs_claim_arrival")
+		raise
+
+
 @frappe.whitelist(methods=["POST"])
 def confirm_receipt(order_name, order_item, shipment_reference, samples, expected_samples=None, mode="Mail",
 		tracking_number=None, carrier=None, class_type=None):
+	_require_intake_staff()
+	receipt = _arrival_details(shipment_reference, samples, mode, tracking_number, carrier)
+	_lock_arrival_queue()
 	order = _staff_order(order_name, for_update=True)
+	if frappe.db.get_value(ARRIVAL, f"ARR-{fingerprint(receipt[0])}", "name", for_update=True):
+		frappe.throw(_("This custody reference is in the intake queue. Use the queued receipt."))
+	return _confirm_receipt(order, order_item, receipt, _expected(expected_samples), class_type)
+
+
+def _confirm_receipt(order, order_item, receipt, plan, class_type, *, arrival=None):
 	row = next((item for item in order.items if item.name == order_item), None)
 	if not row or not row.project_type:
 		frappe.throw(_("Select a service line belonging to this order."))
@@ -120,22 +207,22 @@ def confirm_receipt(order_name, order_item, shipment_reference, samples, expecte
 		frappe.throw(_("Fee lines do not create lab projects."))
 	mapped = project_class(row.project_type)
 	class_type = class_type or mapped
-	if class_type not in CLASSES or (mapped and class_type != mapped) or mode not in MODES:
-		frappe.throw(_("Select a lab class appropriate for the service and a supported receipt mode."))
-	shipment = _text(shipment_reference, _("Shipment reference"))
-	tracking = _text(tracking_number, _("Tracking number")) if tracking_number else None
-	carrier = _text(carrier, _("Carrier")) if carrier else None
-	items = _samples(samples)
-	plan = _expected(expected_samples)
+	if not isinstance(class_type, str) or class_type not in CLASSES or (mapped and class_type != mapped):
+		frappe.throw(_("Select a lab class appropriate for the service."))
+	shipment, items, mode, tracking, carrier = receipt
 
 	key = fingerprint(order.name, row.name, shipment)
 	signature = fingerprint(json.dumps([items, plan, class_type, mode, tracking, carrier], sort_keys=True))
 	disposition = frappe.db.get_value(TRANSFER, {"intake_batch_key": key},
 		["name", "project", "customer", "intake_signature"], as_dict=True, for_update=True)
 	if disposition:
+		if arrival and disposition.name != arrival.claimed_transfer:
+			frappe.throw(_("This order line already has a receipt for this shipment reference."))
 		if disposition.customer != order.customer or disposition.intake_signature != signature:
 			frappe.throw(_("This shipment was already confirmed with different details."))
 		return _receipt_summary(disposition, reused=True)
+	if arrival and arrival.claimed_transfer:
+		frappe.throw(_("The previously claimed receipt is no longer available."))
 
 	_verify_po(order)
 	project_name = frappe.db.get_value(PROJECT, {"intake_order_item": row.name}, "name", for_update=True)
@@ -163,7 +250,8 @@ def confirm_receipt(order_name, order_item, shipment_reference, samples, expecte
 		elif plan is not None and plan != old_plan:
 			project.db_set("intake_expected_samples", json.dumps(plan))
 		transfer = frappe.get_doc({"doctype": TRANSFER, "customer": order.customer, "project": project.name,
-			"class_type": class_type, "mode": mode, "arrival_status": "Passed", "arrival_time": received_at,
+			"class_type": class_type, "mode": mode, "arrival_status": "Passed",
+			"arrival_time": arrival.received_at if arrival else received_at,
 			"intake_batch_ref": shipment, "intake_batch_key": key, "intake_signature": signature,
 			"tracking_number": tracking, "transportation_company": carrier}).insert(ignore_permissions=True)
 		for sample_id, details in items.items():

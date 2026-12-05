@@ -10,6 +10,8 @@
   "intake_order_item",
   "intake_expected_samples",
   "intake_released_at",
+  "work_started_at",
+  "work_started_by",
   "customer",
   "class_type",
   "attachments",
@@ -50,6 +52,21 @@
    "label": "Ready for Lab",
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "work_started_at",
+   "fieldtype": "Datetime",
+   "label": "First Lab Work Started",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "work_started_by",
+   "fieldtype": "Link",
+   "label": "First Lab Work Recorded By",
+   "options": "User",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "amended_from",

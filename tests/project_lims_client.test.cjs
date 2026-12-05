@@ -37,3 +37,32 @@ test('a legacy sample without a deliverable does not show an empty download cont
   assert.match(markup, /QC pending/);
   assert.doesNotMatch(markup, /Download deliverable|Return:/);
 });
+
+test('partially published sample shows both pending QC and its released result', () => {
+  const sample = {name: 'SPL-LOCAL', label: 'Synthetic', qc_status: 'Pending',
+    results: [{name: 'QC-LOCAL', status: 'PASS'}]};
+  const markup = renderer(project(sample));
+  assert.match(markup, /QC pending/);
+  assert.match(markup, /QC-LOCAL.*<strong>PASS<\/strong>/);
+  assert.doesNotMatch(renderer(project({...sample, qc_status: 'PASS'})), /QC pending/);
+});
+
+test('project summary separates sample outcomes, samples with results, and published libraries', () => {
+  const markup = renderer({name: 'PRJ-LOCAL', received: 8, with_results: 5, pending: 3, published_libraries: 7,
+    sample_qc: {PASS: 0, FAIL: 2, Pending: 6}, expected: 10, not_received: 2});
+  assert.match(markup, /Samples: QC PASS<\/span>0/);
+  assert.match(markup, /Samples: QC FAIL<\/span>2/);
+  assert.match(markup, /Samples: QC Pending<\/span>6/);
+  assert.match(markup, /Samples with QC results<\/span>5/);
+  assert.match(markup, /Published library results<\/span>7/);
+  assert.match(markup, /2 not yet received/);
+  assert.doesNotMatch(markup, /Samples without QC results/);
+});
+
+test('legacy project summary does not present missing results as a sample outcome', () => {
+  const markup = renderer({name: 'PRJ-LEGACY', received: 2, with_results: 1, pending: 1, published_libraries: 2});
+  assert.match(markup, /Samples without QC results<\/span>1/);
+  assert.match(markup, /Samples with QC results<\/span>1/);
+  assert.match(markup, /Published library results<\/span>2/);
+  assert.doesNotMatch(markup, /Samples: QC/);
+});

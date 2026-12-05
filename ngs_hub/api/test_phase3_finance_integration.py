@@ -98,9 +98,11 @@ def run_local_simulation():
 	actor = frappe.session.user
 	frappe.set_user("Administrator")
 	frappe.db.savepoint("ngs_finance_smoke")
+	company = invoicing._json({field: "Synthetic " + field for field in (*invoicing.COMPANY_FIELDS, *invoicing.BANK_FIELDS)})
 	try:
 		with (patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1, "ngs_enable_prepayment_auto_apply": 1,
 			"ngs_enable_finance_reminders": 1, "ngs_finance_followup_email": "finance-qa@example.invalid"}),
+			patch.object(invoicing, "_company_snapshot", return_value=company),
 			patch.object(ngs_order, "sync_ngs_order_to_sales_order"),
 			patch.object(ngs_order, "sync_ngs_order_to_frappe_crm_deal")):
 			context, order, key = _setup()
@@ -113,7 +115,12 @@ def run_local_simulation():
 			from ngs_hub.api.shipments import confirm_dispatch
 
 			confirm_dispatch(inbound["name"], 40)
-			issued = invoicing.complete_order(order.name)
+			with patch.object(frappe, "enqueue") as queue:
+				issued = invoicing.complete_order(order.name)
+				assert invoicing.complete_order(order.name)["name"] == issued["name"]
+				target = "ngs_hub.api.prepayments.apply_verified_prepayments"
+				requests = [call.kwargs for call in queue.call_args_list if call.args and call.args[0] == target]
+				assert requests == [{"customers": [context["customer"]], "enqueue_after_commit": True}]
 			number = issued["name"]
 			assert issued["completion_status"] == "Invoiced" and issued["total_amount"] == 441
 			assert invoicing.complete_order(order.name)["name"] == number
@@ -132,7 +139,10 @@ def run_local_simulation():
 			attempt = event["open_attempt"]
 			invoice_delivery.record_portal_decision(number, attempt, "Rejected", "mock-rejection",
 				"Mock vendor rejected the original PO line")
-			payer, debit = _bank_customer(context, key)
+			with patch.object(frappe, "enqueue") as queue:
+				payer, debit = _bank_customer(context, key)
+				requests = [call.kwargs for call in queue.call_args_list if call.args and call.args[0] == target]
+				assert requests == [{"customers": [context["customer"]], "enqueue_after_commit": True}]
 			frappe.get_doc({"doctype": prepayments.POLICY, "customer": context["customer"], "enabled": 1,
 				"auto_apply": 1, "minimum_balance": 150}).insert(ignore_permissions=True)
 			assert prepayments.apply_verified_prepayments([context["customer"]]) == 1

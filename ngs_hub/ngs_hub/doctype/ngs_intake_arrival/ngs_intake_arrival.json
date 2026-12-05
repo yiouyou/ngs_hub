@@ -1,0 +1,132 @@
+{
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "shipment_reference",
+  "status",
+  "received_at",
+  "customer",
+  "mode",
+  "tracking_number",
+  "carrier",
+  "samples_json",
+  "claim_section",
+  "claimed_order",
+  "claimed_order_item",
+  "claimed_transfer",
+  "claimed_by",
+  "claimed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "shipment_reference",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Custody Reference",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Unlinked\nClaimed",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "received_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Received At",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Known Customer",
+   "options": "NGS Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Mode",
+   "options": "Mail\nOnsite\nPickup\nDropoff",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "tracking_number",
+   "fieldtype": "Data",
+   "label": "Tracking Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "carrier",
+   "fieldtype": "Data",
+   "label": "Carrier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "samples_json",
+   "fieldtype": "Code",
+   "label": "Received Samples",
+   "options": "JSON",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.status === 'Claimed'",
+   "fieldname": "claim_section",
+   "fieldtype": "Section Break",
+   "label": "Claim"
+  },
+  {
+   "fieldname": "claimed_order",
+   "fieldtype": "Link",
+   "label": "Order",
+   "options": "NGS Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claimed_order_item",
+   "fieldtype": "Data",
+   "label": "Order Line ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claimed_transfer",
+   "fieldtype": "Link",
+   "label": "Sample Transfer",
+   "options": "NGS Sample Transfer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claimed_by",
+   "fieldtype": "Link",
+   "label": "Claimed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claimed_at",
+   "fieldtype": "Datetime",
+   "label": "Claimed At",
+   "read_only": 1
+  }
+ ],
+ "module": "NGS Hub",
+ "name": "NGS Intake Arrival",
+ "permissions": [
+  {"read": 1, "role": "NGS Internal Staff"},
+  {"read": 1, "role": "System Manager"}
+ ],
+ "sort_field": "received_at",
+ "sort_order": "asc",
+ "title_field": "shipment_reference"
+}

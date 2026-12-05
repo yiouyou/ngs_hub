@@ -23,6 +23,8 @@ def invoice_email_message(invoice):
 	if isinstance(ach, str) and ach.strip():
 		sections.append("<p>" + escape(ach.strip()).replace("\n", "<br>") + "</p>")
 	sections.append(f"<p>For ACH payments, include {escape(invoice.name)} in the payment memo.</p>")
+	sections.append("<p>If one payment covers multiple invoices, send their numbers and amounts to "
+		"order@athenomics.com.</p>")
 	url = frappe.conf.get("ngs_invoice_card_payment_url")
 	if isinstance(url, str) and url:
 		try:
@@ -41,6 +43,94 @@ def uses_email(doc):
 
 def uses_portal(doc):
 	return doc.get("invoice_delivery_method") in ("Portal", "Both")
+
+
+def create_portal_handoff(invoice, order, customer):
+	"""Create the ToDo for a newly issued invoice; caller holds the issue locks."""
+	if not uses_portal(invoice):
+		return
+	name = _handoff_name(invoice)
+	if _handoff_task(invoice):
+		return
+	for user in (customer.get("account_owner"), invoice.generated_by):
+		if _can_handle_portal(user, invoice, order, customer):
+			break
+	else:
+		frappe.throw(_("No eligible staff member can handle this invoice's portal delivery."))
+
+	# Insert a ToDo directly: Desk's assign_to API also notifies and can share the invoice.
+	frappe.get_doc(
+		{
+			"doctype": "ToDo",
+			"reference_type": invoice.doctype,
+			"reference_name": invoice.name,
+			"allocated_to": user,
+			"assigned_by": frappe.session.user,
+			"description": _(
+				"Submit invoice {0} through the customer portal. See the invoice for delivery details."
+			).format(escape(invoice.name)),
+			"status": "Open",
+		}
+	).insert(ignore_permissions=True, set_name=name)
+
+
+def cancel_portal_handoff(invoice):
+	"""Cancel an existing ToDo after a locked invoice is saved as Void."""
+	if uses_portal(invoice):
+		_set_handoff_status(invoice, "Cancelled", _("invoice voided"))
+
+
+def _can_handle_portal(user, invoice, order, customer):
+	if not user or user == "Guest":
+		return False
+	account = frappe.db.get_value("User", user, ("enabled", "user_type"), as_dict=True)
+	if not account or not account.enabled or account.user_type != "System User":
+		return False
+	if user != "Administrator" and {"NGS Internal Staff", "System Manager"}.isdisjoint(
+		frappe.get_roles(user)
+	):
+		return False
+	return all(
+		frappe.has_permission(doc.doctype, action, doc=doc, user=user)
+		for doc, action in ((invoice, "write"), (order, "write"), (customer, "read"))
+	)
+
+
+def _handoff_name(invoice):
+	return "PDT-" + sha256(invoice.name.encode()).hexdigest()
+
+
+def _handoff_task(invoice):
+	name = _handoff_name(invoice)
+	task = frappe.db.get_value(
+		"ToDo",
+		name,
+		("reference_type", "reference_name", "status"),
+		as_dict=True,
+		for_update=True,
+	)
+	if task and (task.reference_type, task.reference_name) != (invoice.doctype, invoice.name):
+		frappe.throw(_("The portal handoff task does not reference this invoice."))
+	return task
+
+
+def _set_handoff_status(invoice, status, evidence):
+	task = _handoff_task(invoice)
+	if not task or task.status == status:
+		return
+	todo = frappe.get_doc("ToDo", _handoff_name(invoice), for_update=True)
+	# The generic ToDo save reports every status change as assignment removal, including reopening.
+	todo.db_set("status", status)
+	todo.update_in_reference()
+	invoice.add_comment(
+		"Info",
+		_("Portal handoff ToDo {0}: {1} to {2} ({3}).").format(
+			escape(todo.name),
+			escape(task.status or ""),
+			status,
+			evidence,
+		),
+	)
 
 
 def snapshot_config(customer, *, require_email=True):
@@ -171,6 +261,7 @@ def record_portal_submission(invoice_name, receipt, notes=None):
 		frappe.throw(_("Only an invoice with no open or accepted attempt can be submitted."))
 	_stored_pdf(invoice)
 	_append(invoice, name, name, "Submitted", receipt, notes)
+	_set_handoff_status(invoice, "Closed", name)
 	return _summary(_events(invoice.name, lock=True))
 
 
@@ -193,6 +284,8 @@ def record_portal_decision(invoice_name, attempt, decision, receipt, notes=None)
 	when = _append(invoice, name, attempt, decision, receipt, notes)
 	if decision == "Accepted":
 		_capture_success(invoice, "portal_accepted_at", when)
+	else:
+		_set_handoff_status(invoice, "Open", name)
 	return _summary(_events(invoice.name, lock=True))
 
 

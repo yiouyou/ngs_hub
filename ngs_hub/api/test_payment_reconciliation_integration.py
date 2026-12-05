@@ -90,7 +90,9 @@ def _run_smoke_test():
 		assert ledger.import_bank_csv(account, csv, MAPPING, "USD")["replayed"]
 		_rejected(frappe.ValidationError, ledger.import_bank_csv, account, csv, MAPPING, "CAD")
 		_rejected(frappe.ValidationError, ledger.import_bank_csv, account, _csv((date, "999", "stable-id", "")), MAPPING, "USD")
-		assert ledger.import_bank_csv(account + "-second", csv, MAPPING, "USD")["inserted_count"] == 3
+		_rejected(frappe.ValidationError, ledger.preview_bank_csv, account + "-second", csv, MAPPING, "USD")
+		_rejected(frappe.ValidationError, ledger.import_bank_csv, account + "-second", csv, MAPPING, "USD")
+		assert not frappe.db.exists(ledger.BANK_IMPORT, {"bank_account_key": account + "-second"})
 		new_csv = _csv(
 			(date, "100.00", "stable-id", f"New text {invoice}"),
 			(date, "60.00", "", "Same value, different entry"),
@@ -108,6 +110,7 @@ def _run_smoke_test():
 		assert ledger.payment_unallocated(distinct) == Decimal("60.00")
 		assert ledger.payment_unallocated(copied) == Decimal("0.00")
 		assert ledger.suggest_payment_invoice(payment) is None
+		assert ledger.payment_invoice_candidates(payment)["candidates"] == []
 		_rejected(frappe.ValidationError, ledger.apply_payment, payment, invoice, "1", "unverified", "Not verified")
 		_rejected(frappe.ValidationError, ledger.verify_bank_transaction, debit, customer, "Debit", False)
 		_rejected(frappe.ValidationError, ledger.verify_bank_transaction, payment, other, "Scope check", True, scope_project=project)
@@ -120,6 +123,11 @@ def _run_smoke_test():
 		_rejected(frappe.ValidationError, ledger.verify_bank_transaction, payment, other, "Cannot replace", False)
 		ledger.verify_bank_transaction(no_id, customer, "Verified separately", False)
 		assert ledger.suggest_payment_invoice(no_id) is None, "Two $60 balances are ambiguous"
+		candidates = ledger.payment_invoice_candidates(no_id)
+		assert candidates["suggestion"] is None and not candidates["truncated"]
+		assert {row["invoice"] for row in candidates["candidates"]} == {invoice, second}
+		assert all(row["basis"] == "amount" and row["outstanding"] == "60.00" for row in candidates["candidates"])
+		assert ledger.payment_unallocated(no_id) == Decimal("60.00")
 		_rejected(frappe.ValidationError, ledger.apply_payment, payment, wrong_customer, "1", "wrong", "Wrong payer")
 		_rejected(frappe.ValidationError, ledger.apply_payment, payment, wrong_currency, "1", "wrong", "Wrong currency")
 
@@ -146,6 +154,9 @@ def _run_smoke_test():
 		assert ledger.invoice_allocated(invoice, original_posting_date) == Decimal("60.00")
 		assert ledger.invoice_allocated(invoice) == Decimal("25.00")
 		assert ledger.payment_unallocated(payment) == Decimal("40.00")
+		_rejected(frappe.ValidationError, ledger._write_movement, payment, invoice, Decimal("35.00"),
+			"stale-auto-prepayment", "A worker selected this pair before the reversal", automatic=True)
+		assert ledger.invoice_allocated(invoice) == Decimal("25.00")
 		frappe.db.set_value(ledger.INVOICE, third, "status", "Void")
 		_rejected(frappe.ValidationError, ledger.apply_payment, payment, third, "1", "void", "Cannot pay a void invoice")
 

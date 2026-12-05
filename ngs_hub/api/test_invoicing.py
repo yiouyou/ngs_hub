@@ -16,10 +16,7 @@ from frappe.utils import add_days, getdate
 
 from ngs_hub.api import invoicing
 from ngs_hub.api.pricing_snapshot import create_pricing_snapshot, get_recorded_breakdown
-from ngs_hub.ngs_hub.doctype.ngs_invoice.ngs_invoice import (
-	INVOICE_WRITE_TOKEN,
-	SNAPSHOT_FIELDS,
-)
+from ngs_hub.ngs_hub.doctype.ngs_invoice.ngs_invoice import SNAPSHOT_FIELDS
 
 PDF = b"%PDF-1.4\nsynthetic invoice bytes\n%%EOF"
 
@@ -233,8 +230,18 @@ class TestInvoicing(TestCase):
 		next(q for q in self.queues if q.name == name).update(values)
 
 	def generate(self):
-		result = invoicing.generate_invoice(self.order.name)
+		# This fixture isolates PDF creation/immutability; the PO completion path is exercised in integration tests.
+		invoicing.require_invoice_staff()
+		order, customer = invoicing._order_access(self.order.name, "write", lock=True)
+		result = invoicing._generate_invoice(order, customer)
 		return self.saved[result["name"]], result
+
+	def test_legacy_order_without_active_invoice_cannot_issue(self):
+		with self.assertRaises(frappe.ValidationError):
+			invoicing.generate_invoice(self.order.name)
+		self.insert.assert_not_called()
+		self.file_save.assert_not_called()
+		self.mail.assert_not_called()
 
 	def test_http_methods_are_narrow_and_guest_access_disabled(self):
 		for function in (invoicing.generate_invoice, invoicing.resend_invoice, invoicing.void_invoice):

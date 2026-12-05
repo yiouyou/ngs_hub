@@ -6,13 +6,23 @@ import frappe
 from frappe.utils import cint, today
 
 from ngs_hub.api.payment_reconciliation import (
-	BANK_TRANSACTION, INVOICE, PAYMENT_ALLOCATION, _scope_matches, apply_payment, invoice_allocated, payment_unallocated,
+	BANK_TRANSACTION, INVOICE, PAYMENT_ALLOCATION, _require_staff, _scope_matches, _write_movement,
+	invoice_allocated, payment_unallocated,
 )
 from ngs_hub.api.purchase_authorization import fingerprint, money
 
 POLICY = "NGS Prepayment Policy"
 RECEIPT_FIELDS = ["name", "verified_customer", "currency", "scope_invoice", "scope_po", "scope_project"]
 INVOICE_FIELDS = ["name", "customer", "order", "po_number", "currency", "total_amount"]
+
+
+def queue_customer_prepayment(customer, currency):
+	if currency != "USD" or not cint(frappe.conf.get("ngs_enable_prepayment_auto_apply")):
+		return
+	# Do not acquire ledger locks inside invoice issuance or receipt verification.
+	frappe.enqueue(
+		"ngs_hub.api.prepayments.apply_verified_prepayments", customers=[customer], enqueue_after_commit=True,
+	)
 
 
 def _receipts(customer, cutoff):
@@ -60,7 +70,9 @@ def apply_verified_prepayments(customers=None):
 				key = fingerprint("auto-prepayment", receipt.name, invoice.name, str(available), str(outstanding))
 				frappe.db.savepoint("ngs_auto_prepayment")
 				try:
-					result = apply_payment(receipt.name, invoice.name, amount, key, "Confirmed prepayment policy")
+					_require_staff()
+					result = _write_movement(receipt.name, invoice.name, amount, key,
+						"Confirmed prepayment policy", automatic=True)
 				except frappe.ValidationError:
 					# A concurrent allocation or void can change a candidate after the initial read.
 					frappe.db.rollback(save_point="ngs_auto_prepayment")

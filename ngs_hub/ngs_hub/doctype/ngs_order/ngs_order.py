@@ -12,6 +12,7 @@ from ngs_hub.api.desk_item_details import legacy_order_detail_fallbacks
 from ngs_hub.api.erpnext_sync import sync_ngs_order_to_sales_order
 from ngs_hub.api.frappe_crm_sync import sync_ngs_order_to_frappe_crm_deal
 from ngs_hub.api.order_adjustments import (
+	added_catalog_price,
 	is_controlled_adjustment,
 	record_nonsequencing_pricing,
 	validate_controlled_changes,
@@ -85,11 +86,14 @@ class NGSOrder(Document):
 				item.unit_price = old_item.unit_price
 				item.amount = old_item.amount
 				continue
+			catalog_rate = added_catalog_price(self, item)
 			if item.get("use_price_override"):
 				try:
 					item.unit_price = float(decimal_value(item.get("override_unit_price")))
 				except ValueError:
 					frappe.throw(_("Manual unit price must be finite and nonnegative."))
+			elif catalog_rate is not None:
+				item.unit_price = float(catalog_rate)
 			elif old_item and not old_item.get("use_price_override"):
 				item.unit_price = old_item.unit_price
 			elif item.quote_item:
@@ -112,7 +116,7 @@ class NGSOrder(Document):
 				Decimal("0.01"), rounding=ROUND_HALF_UP,
 			))
 			if is_controlled_adjustment(self):
-				record_nonsequencing_pricing(item, previous_items.get(item.name))
+				record_nonsequencing_pricing(item, old_item, catalog_price=catalog_rate)
 		if self.sequencing_pricing_version and (not previous or is_controlled_adjustment(self)):
 			try:
 				self.sequencing_pricing_rates = apply_document_sequencing(

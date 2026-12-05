@@ -35,6 +35,7 @@ def run_local_simulation():
 
 def _simulate(buyer, gateway, customer, quote, number, key):
 	inbox = "order@athenomics.com"
+	website_user = f"website-{key}@example.invalid"
 	account_name = frappe.db.get_value("Email Account", {"email_id": inbox}, "name")
 	if account_name:
 		account = frappe.get_doc("Email Account", account_name)
@@ -47,6 +48,8 @@ def _simulate(buyer, gateway, customer, quote, number, key):
 
 	for doctype, fields in (
 		("User", {"name": gateway, "email": gateway, "enabled": 1, "first_name": "Synthetic gateway"}),
+		("User", {"name": website_user, "email": website_user, "enabled": 1, "first_name": "Synthetic customer",
+			"user_type": "Website User"}),
 		("NGS Customer", {"name": customer, "full_name": "Synthetic MIME lab"}),
 		("NGS Quote", {"name": quote, "customer": customer, "status": "Draft"}),
 		("NGS Quote Item", {"name": f"ROW-MIME-{key}", "parent": quote, "parenttype": "NGS Quote",
@@ -84,13 +87,17 @@ def _simulate(buyer, gateway, customer, quote, number, key):
 		patch.object(frappe, "sendmail") as sendmail,
 		patch.object(ngs_order, "sync_ngs_order_to_sales_order"),
 		patch.object(ngs_order, "sync_ngs_order_to_frappe_crm_deal")):
-		registration = receive("New blanket purchase order", "For framework registration only.",
+		registration = receive("New blanket purchase order", f"REGISTER BLANKET | PO: {number}",
 			"register", ("framework.xml", "xml", original))
 		jobs = [call.kwargs for call in enqueue.call_args_list if call.args and call.args[0] == stage_purchase_email]
 		assert len(jobs) == 1 and jobs[0]["enqueue_after_commit"]
 		# Execute the captured after-commit intake job inline to keep test data rollbackable.
 		authorization = stage_purchase_email(jobs[0]["file_name"])
 		assert frappe.db.get_value(AUTH, authorization, "status") == "Pending"
+		frappe.set_user(website_user)
+		assert not frappe.has_permission(AUTH, "create")
+		assert not frappe.has_permission(AUTH, "read", doc=authorization)
+		assert not frappe.has_permission(AUTH, "write", doc=authorization)
 		try:
 			mail.receive_verified_purchase_email(registration.name, buyer)
 		except frappe.PermissionError:
@@ -111,6 +118,21 @@ def _simulate(buyer, gateway, customer, quote, number, key):
 		assert not frappe.db.get_value("NGS Quote", quote, "order")
 
 		frappe.set_user("Administrator")
+		ambiguous = receive(f"Blanket purchase order - Quote Number: {quote}", "Please see attached.",
+			"ambiguous", ("same-framework.xml", "xml", original))
+		frappe.set_user(gateway)
+		assert mail.receive_verified_purchase_email(ambiguous.name, buyer)["status"] == "Needs review"
+		assert mail.receive_verified_purchase_email(ambiguous.name, buyer)["status"] == "Needs review"
+		reviews = frappe.get_all(AUTH, filters={"source_email": ambiguous.name},
+			fields=["status", "source_file", "review_notes"])
+		assert len(reviews) == 1 and reviews[0].status == "Pending" and quote in reviews[0].review_notes
+		assert frappe.db.get_value("File", reviews[0].source_file, "attached_to_name") == ambiguous.name
+		assert frappe.db.get_value(AUTH, authorization, "source_email") == registration.name
+		assert frappe.db.get_value(AUTH, authorization, "status") == "Active"
+		assert not frappe.db.get_value(AUTH, authorization, "used_amount")
+		assert not frappe.db.get_value("NGS Quote", quote, "order")
+
+		frappe.set_user("Administrator")
 		instruction = receive(f"Placement - Quote Number: {quote}", f"PLACE ORDER | PO: {number}",
 			"release", ("sample_registration.csv", "octet-stream", b"sample\nsynthetic-1\n"))
 		frappe.set_user(gateway)
@@ -124,4 +146,4 @@ def _simulate(buyer, gateway, customer, quote, number, key):
 		sendmail.assert_not_called()
 	return {"mime_receipt": True, "unverified_pending": True, "unauthorized_gateway_rejected": True,
 		"sender_mismatch_rejected": True, "registered_without_commitment": True, "order_committed": "399.00",
-		"replay_charged_once": True, "sent_mail": 0}
+		"replay_charged_once": True, "website_permissions_enforced": True, "ambiguous_mime_retained": True, "sent_mail": 0}

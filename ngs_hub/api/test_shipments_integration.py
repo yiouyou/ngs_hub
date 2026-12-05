@@ -63,6 +63,10 @@ def run_local_simulation():
 				pending["name"], "Company", 1, 40, "No return approval")
 			_rejected(frappe.ValidationError, shipments.create_shipment,
 				order.name, "Duplicate sample", "Return", [samples[0]])
+			separate = _label(order, "SEPARATE-" + key, payer="Customer", freight=0)
+			assert shipments.confirm_dispatch(separate["name"], 40)["shipping_charge"] == 0
+			assert frappe.db.get_value(shipments.SHIPMENT, pending["name"], "status") == shipments.PENDING
+			assert _balance(order) == ("399.00", "399.00") and not _order_fees(order)
 			shipments.void_label(pending["name"])
 			assert _balance(order) == ("399.00", "399.00")
 
@@ -89,8 +93,8 @@ def run_local_simulation():
 			_rejected(frappe.ValidationError, shipments.set_return_intent, receipt["project"], [samples[0]], "No")
 			_rejected(frappe.PermissionError, shipments.confirm_dispatch, first["name"], 40)
 			order_view = next(doc for doc in portal.get_portal_context()["orders"] if doc.name == order.name)
-			assert first["name"] in order_view.shipments[0]["label_url"]
-			assert order_view.shipments[0]["mock_carrier"] == "FedEx (simulation)"
+			portal_label = next(row for row in order_view.shipments if first["name"] in row["label_url"])
+			assert portal_label["mock_carrier"] == "FedEx (simulation)"
 			shipments.download_mock_label(first["name"])
 			pdf = PdfReader(BytesIO(frappe.local.response.filecontent))
 			page = " ".join(pdf.pages[0].extract_text().split())
@@ -138,6 +142,13 @@ def run_local_simulation():
 				"order": order.name, "customer": context["customer"]}).db_insert()
 			_rejected(frappe.ValidationError, shipments.confirm_dispatch, fault["name"], 40)
 			assert frappe.db.get_value(shipments.SHIPMENT, fault["name"], "status") == shipments.LABELED
+			billable = shipments.create_shipment(order.name, "AFTER-INVOICE-" + key, "Inbound")["name"]
+			_terms(billable, "Inbound")
+			_rejected(frappe.ValidationError, shipments.issue_label, billable)
+			assert frappe.db.get_value(shipments.SHIPMENT, billable, "status") == shipments.READY
+			assert not frappe.db.get_value(shipments.SHIPMENT, billable, "tracking_number")
+			free = _label(order, "NO-CHARGE-AFTER-INVOICE-" + key, payer="Customer", freight=0)
+			assert shipments.confirm_dispatch(free["name"], 40)["shipping_charge"] == 0
 			other, _, _ = _setup()
 			blanket = frappe.get_doc("NGS Purchase Authorization", other["blanket"])
 			standard = frappe.get_doc({"doctype": "NGS Purchase Authorization", "status": "Active", "kind": "Standard",
@@ -158,6 +169,7 @@ def run_local_simulation():
 			_rejected(frappe.PermissionError, shipments.download_mock_label, first["name"])
 
 		return {"company_return": "142.00", "third_party_return": "100.00", "company_no_freight": "0.00",
+			"pending_terms_does_not_block_other_shipment": True,
 			"fedex_fallback": True, "fallback_requires_approval": True, "unavailable_and_invalid_config_leave_ready": True,
 			"existing_fedex_label_stable": True,
 			"mock_pdf": True, "erp_draft_synced": True, "standard_po_freight": True,

@@ -287,12 +287,14 @@ def _result(invoice, *, existing):
 
 @frappe.whitelist(methods=["POST"])
 def generate_invoice(order_name):
-	"""Compatibility entry point; PO-backed orders cannot bypass completion."""
+	"""Legacy callers can reopen an existing invoice, but cannot issue one without a PO."""
 	require_invoice_staff()
 	order, customer = _order_access(order_name, "write", lock=True)
 	if order.get("purchase_authorization"):
 		return _complete_order(order, customer)
-	return _generate_invoice(order, customer)
+	if invoice := _active_invoice(order, _financial_snapshot(order)):
+		return _result(invoice, existing=True)
+	frappe.throw(_("A valid purchase authorization is required to issue a new invoice."))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -358,7 +360,8 @@ def _active_invoice(order, snapshot):
 
 
 def _generate_invoice(order, customer):
-	from ngs_hub.api.invoice_delivery import snapshot_config, uses_email
+	from ngs_hub.api.invoice_delivery import create_portal_handoff, snapshot_config, uses_email
+	from ngs_hub.api.prepayments import queue_customer_prepayment
 
 	snapshot = _financial_snapshot(order)
 	if invoice := _active_invoice(order, snapshot):
@@ -426,8 +429,10 @@ def _generate_invoice(order, customer):
 			}
 		)
 		invoice.save(ignore_permissions=True)
+		create_portal_handoff(invoice, order, customer)
 		if uses_email(invoice):
 			_queue_email(invoice, content)
+		queue_customer_prepayment(customer.name, invoice.currency)
 		return _result(invoice, existing=False)
 	finally:
 		# Register after native attachment callbacks, including failed File insertions.
@@ -465,6 +470,8 @@ def resend_invoice(invoice_name):
 
 @frappe.whitelist(methods=["POST"])
 def void_invoice(invoice_name, reason):
+	from ngs_hub.api.invoice_delivery import cancel_portal_handoff
+
 	require_invoice_staff()
 	invoice, _order = _invoice_access(invoice_name, "write", lock=True, lock_invoice=False)
 	if not isinstance(reason, str) or not reason.strip():
@@ -490,6 +497,7 @@ def void_invoice(invoice_name, reason):
 		}
 	)
 	invoice.save(ignore_permissions=True)
+	cancel_portal_handoff(invoice)
 	return _result(invoice, existing=True)
 
 

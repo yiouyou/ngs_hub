@@ -118,6 +118,19 @@ def download_library_qc(library_type, library_name, artifact):
 	frappe.local.response.type = "download"
 
 
+def _sample_qc_status(results, has_incomplete_library):
+	"""A released FAIL wins, even when another linked library is pending or passed.
+
+	PASS requires at least one released PASS and no incomplete, non-cancelled
+	libraries. Pending covers no results and partial publication without a FAIL.
+	Unpublished outcomes never affect the rollup; only their incompleteness does.
+	This is based on known library records, not a plan for future libraries.
+	"""
+	if any(result["status"] == "FAIL" for result in results):
+		return "FAIL"
+	return "Pending" if has_incomplete_library or not results else "PASS"
+
+
 def customer_projects(customer, selected_project=None):
 	from ngs_hub.api.lims_handoff import customer_deliverables
 
@@ -152,13 +165,17 @@ def customer_projects(customer, selected_project=None):
 	sample_map = {row.name: row for row in samples if row.sample_transfer in transfer_map
 		and transfer_map[row.sample_transfer].project == row.project}
 	results = defaultdict(list)
+	incomplete_qc_samples = set()
 	if sample_map:
 		for code, doctype in LIBRARIES.items():
-			for library in frappe.get_all(doctype, filters={"customer": customer, "docstatus": 1,
-				"sample_info": ("in", list(sample_map)), "qc_status": ("in", ["PASS", "FAIL"]),
-				"customer_qc_released_at": ("is", "set")}, fields=CHECK_FIELDS, order_by="customer_qc_released_at asc"):
+			for library in frappe.get_all(doctype, filters={"customer": customer, "docstatus": ("<", 2),
+				"sample_info": ("in", list(sample_map))}, fields=CHECK_FIELDS, order_by="customer_qc_released_at asc"):
 				sample = sample_map[library.sample_info]
 				if not _linked(library, sample, transfer_map[sample.sample_transfer], project_map[sample.project]):
+					continue
+				if (library.docstatus != 1 or not library.customer_qc_released_at
+					or library.qc_status not in ("PASS", "FAIL")):
+					incomplete_qc_samples.add(sample.name)
 					continue
 				result = {"name": library.name, "status": library.qc_status,
 					"published_at": library.customer_qc_released_at}
@@ -173,7 +190,8 @@ def customer_projects(customer, selected_project=None):
 	for s in sample_map.values():
 		sample_rows[s.sample_transfer].append({"name": s.name, "label": s.sample_name or s.name,
 			"external_id": s.intake_sample_id, "return_requested": s.intake_return_requested,
-			"results": results[s.name], "deliverables": deliverables[s.name]})
+			"results": results[s.name], "deliverables": deliverables[s.name],
+			"qc_status": _sample_qc_status(results[s.name], s.name in incomplete_qc_samples)})
 	batches = defaultdict(list)
 	for t in transfers:
 		batches[t.project].append({"name": t.name, "reference": t.intake_batch_ref, "arrival": t.arrival_time,
@@ -183,12 +201,16 @@ def customer_projects(customer, selected_project=None):
 		project_batches = batches[project.name]
 		received = [sample for batch in project_batches for sample in batch["samples"]]
 		published = sum(bool(sample["results"]) for sample in received)
+		sample_qc = dict.fromkeys(("PASS", "FAIL", "Pending"), 0)
+		for sample in received:
+			sample_qc[sample["qc_status"]] += 1
 		plan = set(json.loads(project.intake_expected_samples)) if project.intake_expected_samples else None
 		received_ids = {sample["external_id"] for sample in received if sample["external_id"]}
+		# The legacy pending count means no published results, not Pending sample QC.
 		payload.append({"name": project.name, "class_type": project.class_type, "modified": project.modified,
 			"order": project.intake_order, "released_at": project.intake_released_at, "batches": project_batches,
 			"received": len(received), "with_results": published, "pending": len(received) - published,
-			"published_libraries": sum(len(sample["results"]) for sample in received),
+			"published_libraries": sum(len(sample["results"]) for sample in received), "sample_qc": sample_qc,
 			"expected": len(plan) if plan is not None else None,
 			"not_received": len(plan - received_ids) if plan is not None else None})
 	return payload

@@ -11,7 +11,7 @@ from frappe import _
 from frappe.utils import cint, now_datetime
 from frappe.utils.pdf import get_pdf
 
-from ngs_hub.api.order_adjustments import apply_shipment_fees, require_order_adjuster
+from ngs_hub.api.order_adjustments import _check_adjustable, apply_shipment_fees, require_order_adjuster
 from ngs_hub.api.project_qc import _portal_customer
 from ngs_hub.api.purchase_authorization import fingerprint, money
 from ngs_hub.api.sample_intake import OPEN_ORDERS, PROJECT, RETURN_CHOICES, SAMPLE, TRANSFER, _staff_order, _text, _verify_po
@@ -301,6 +301,10 @@ def issue_label(shipment):
 	if row.status != READY or not row.terms_confirmed:
 		frappe.throw(_("Confirm this shipment's PO terms before issuing a label."))
 	_verify_po(order, allow_completed=True)
+	if row.allow_freight or row.allow_return_fee:
+		_check_adjustable(order)
+		if frappe.db.get_value("NGS Invoice", {"active_order": order.name}, "name", for_update=True):
+			frappe.throw(_("The order already has an active invoice. No chargeable label was issued."))
 	carrier, prefix = _select_mock_carrier(row.allow_carrier_fallback)
 	row.db_set({"status": LABELED, "mock_carrier": f"{carrier} (simulation)",
 		"tracking_number": prefix + row.name[4:20].upper()})
