@@ -55,7 +55,7 @@ def _lookup_library_links(library, *, for_update=False):
 		["name", "customer", "project", "docstatus", "intake_batch_ref"],
 		as_dict=True, for_update=for_update) if sample and sample.sample_transfer else None
 	project = frappe.db.get_value(PROJECT, sample.project,
-		["name", "customer", "docstatus", "intake_order"], as_dict=True,
+		["name", "customer", "docstatus", "intake_order", "intake_order_item"], as_dict=True,
 		for_update=for_update) if sample and sample.project else None
 	if project and project.intake_order and frappe.db.get_value(
 		"NGS Order", project.intake_order, "customer", for_update=for_update,
@@ -119,6 +119,8 @@ def download_library_qc(library_type, library_name, artifact):
 
 
 def customer_projects(customer, selected_project=None):
+	from ngs_hub.api.lims_handoff import customer_deliverables
+
 	if not customer or _portal_customer() != customer:
 		return []
 	filters = {"customer": customer, "docstatus": ("<", 2)}
@@ -146,7 +148,7 @@ def customer_projects(customer, selected_project=None):
 		"intake_batch_ref", "arrival_time"], order_by="arrival_time asc, name asc")
 	transfer_map = {row.name: row for row in transfers}
 	samples = frappe.get_all(SAMPLE, filters=filters, fields=["name", "sample_name", "project", "customer",
-		"sample_transfer", "docstatus", "intake_sample_id", "intake_return_requested"], order_by="name asc")
+		"sample_transfer", "docstatus", "intake_sample_id", "intake_sample_key", "intake_return_requested"], order_by="name asc")
 	sample_map = {row.name: row for row in samples if row.sample_transfer in transfer_map
 		and transfer_map[row.sample_transfer].project == row.project}
 	results = defaultdict(list)
@@ -167,10 +169,11 @@ def customer_projects(customer, selected_project=None):
 						})
 				results[sample.name].append(result)
 	sample_rows = defaultdict(list)
+	deliverables = customer_deliverables(customer, sample_map.values())
 	for s in sample_map.values():
 		sample_rows[s.sample_transfer].append({"name": s.name, "label": s.sample_name or s.name,
 			"external_id": s.intake_sample_id, "return_requested": s.intake_return_requested,
-			"results": results[s.name]})
+			"results": results[s.name], "deliverables": deliverables[s.name]})
 	batches = defaultdict(list)
 	for t in transfers:
 		batches[t.project].append({"name": t.name, "reference": t.intake_batch_ref, "arrival": t.arrival_time,

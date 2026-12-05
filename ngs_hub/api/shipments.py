@@ -83,18 +83,34 @@ def _samples_on_order(order, *, for_update=False):
 	transfers = {r.name: r.project for r in frappe.db.get_values(TRANSFER, filters,
 		["name", "project"], as_dict=True, for_update=for_update)}
 	return {r.name: r for r in frappe.db.get_values(SAMPLE, filters, ["name", "project",
-		"sample_transfer", "sample_name", "intake_sample_id", "intake_return_requested"],
+		"sample_transfer", "sample_name", "intake_sample_id", "intake_sample_key", "intake_return_requested"],
 		as_dict=True, for_update=for_update)
 		if transfers.get(r.sample_transfer) == r.project}
 
 
-def _reserved_samples(order, *, excluding=None, for_update=False):
+def _return_sample_names(shipment, samples, *, strict=False):
+	if not shipment.get("return_sample_keys"):
+		return _sample_ids(shipment.sample_ids)
+	keys = _sample_ids(shipment.return_sample_keys)
+	names = {row.intake_sample_key: name for name, row in samples.items() if row.intake_sample_key}
+	if strict and any(key not in names for key in keys):
+		frappe.throw(_("A stable sample reference is no longer available for this shipment."))
+	return sorted(names[key] for key in keys if key in names)
+
+
+def _return_sample_keys(names, samples):
+	keys = [samples[name].intake_sample_key for name in names if name in samples]
+	return json.dumps(sorted(keys)) if keys and len(keys) == len(names) and all(keys) else None
+
+
+def _reserved_samples(order, *, excluding=None, for_update=False, owned=None):
+	owned = _samples_on_order(order, for_update=for_update) if owned is None else owned
 	samples = set()
 	for shipment in frappe.db.get_values(SHIPMENT,
 		{"order": order.name, "direction": "Return", "status": ("!=", VOIDED)},
-		["name", "sample_ids"], as_dict=True, for_update=for_update):
+		["name", "sample_ids", "return_sample_keys"], as_dict=True, for_update=for_update):
 		if shipment.name != excluding:
-			samples.update(_sample_ids(shipment.sample_ids))
+			samples.update(_return_sample_names(shipment, owned))
 	return samples
 
 
@@ -102,8 +118,9 @@ def _assert_return_samples(order, names, *, excluding=None):
 	samples = _samples_on_order(order, for_update=True)
 	if not names or any(name not in samples or samples[name].intake_return_requested != "Yes" for name in names):
 		frappe.throw(_("Only received samples from this order with confirmed return intent can be dispatched."))
-	if set(names) & _reserved_samples(order, excluding=excluding, for_update=True):
+	if set(names) & _reserved_samples(order, excluding=excluding, for_update=True, owned=samples):
 		frappe.throw(_("A selected sample already belongs to a return shipment."))
+	return samples
 
 
 def _public_fields(row):
@@ -130,11 +147,28 @@ def decorate_customer_portal(customer, orders, projects):
 	active = {order.name for order in frappe.get_all("NGS Order", filters={**filters, "docstatus": 0,
 		"status": ("in", sorted(OPEN_ORDERS))}, fields=["name"])}
 	reserved = defaultdict(set)
+	returned = defaultdict(dict)
+	owned = defaultdict(dict)
+	visible_names = {sample["name"] for project in projects for batch in project["batches"] for sample in batch["samples"]}
+	stable_ids = {row.name: row for row in frappe.get_all(SAMPLE, filters={"name": ("in", sorted(visible_names)),
+		"customer": customer, "docstatus": ("<", 2)}, fields=["name", "intake_sample_key"])} if visible_names else {}
+	for project in projects:
+		for batch in project["batches"]:
+			for sample in batch["samples"]:
+				if sample["name"] in stable_ids:
+					owned[project.get("order")][sample["name"]] = stable_ids[sample["name"]]
 	visible = defaultdict(list)
 	for row in frappe.get_all(SHIPMENT, filters={"customer": customer, "order": ("in", sorted(order_names)),
-		"status": ("!=", VOIDED)}, fields=[*DETAILS, "sample_ids"], order_by="creation desc"):
+		"status": ("!=", VOIDED)}, fields=[*DETAILS, "sample_ids", "return_sample_keys"], order_by="creation desc"):
 		if row.direction == "Return":
-			reserved[row.order].update(_sample_ids(row.sample_ids))
+			samples = owned.get(row.order, {})
+			for name in _return_sample_names(row, samples):
+				if name in samples:
+					reserved[row.order].add(name)
+					if row.return_sample_keys:
+						returned[row.order].setdefault(name, {"reference": row.reference,
+							"status": "Dispatched" if row.status == DISPATCHED else "Reserved",
+							"dispatched_at": row.dispatched_at})
 		if row.status in (LABELED, DISPATCHED):
 			summary = _public_fields(row)
 			visible[row.order].append({name: summary[name] for name in (
@@ -146,6 +180,7 @@ def decorate_customer_portal(customer, orders, projects):
 		for batch in project["batches"]:
 			for sample in batch["samples"]:
 				sample["return_locked"] = sample["name"] in reserved[project.get("order")]
+				sample["return_shipment"] = returned[project.get("order")].get(sample["name"])
 
 
 def _for_staff(shipment):
@@ -167,9 +202,10 @@ def list_shipments(order_name):
 	order = _staff_order(order_name)
 	if not _mock_enabled():
 		return {"enabled": False, "shipments": [], "returnable_samples": []}
-	reserved = _reserved_samples(order)
+	owned = _samples_on_order(order)
+	reserved = _reserved_samples(order, owned=owned)
 	available = [{"name": name, "label": row.intake_sample_id or row.sample_name or name}
-		for name, row in _samples_on_order(order).items() if row.intake_return_requested == "Yes"
+		for name, row in owned.items() if row.intake_return_requested == "Yes"
 		and name not in reserved]
 	shipments = frappe.get_all(SHIPMENT, filters={"order": order.name, "customer": order.customer},
 		fields=DETAILS, order_by="creation desc")
@@ -192,14 +228,41 @@ def create_shipment(order_name, reference, direction, samples=None):
 	key = "SHP-" + fingerprint(order.name, direction, ref.casefold())
 	if frappe.db.get_value(SHIPMENT, key, "name", for_update=True):
 		row = frappe.get_doc(SHIPMENT, key, for_update=True)
-		if _sample_ids(row.sample_ids) != names or row.customer != order.customer:
+		owned = _samples_on_order(order, for_update=True) if row.get("return_sample_keys") else {}
+		if _return_sample_names(row, owned, strict=True) != names or row.customer != order.customer:
 			frappe.throw(_("This shipment reference already has different details."))
 		return _public_fields(row)
-	if direction == "Return":
-		_assert_return_samples(order, names)
+	keys = _return_sample_keys(names, _assert_return_samples(order, names)) if direction == "Return" else None
+	if direction == "Return" and not keys:
+		frappe.throw(_("Return shipments require stable intake keys for all selected samples."))
 	row = frappe.get_doc({"doctype": SHIPMENT, "order": order.name, "customer": order.customer,
 		"reference": ref, "direction": direction, "status": PENDING,
-		"sample_ids": json.dumps(names)}).insert(ignore_permissions=True, set_name=key)
+		"sample_ids": json.dumps(names), "return_sample_keys": keys}).insert(ignore_permissions=True, set_name=key)
+	return _public_fields(row)
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_legacy_return_samples(shipment, samples, reason):
+	"""Record a staff-confirmed mapping for a legacy, not-yet-dispatched return."""
+	order, row = _for_staff(shipment)
+	if row.direction != "Return" or row.status in (DISPATCHED, VOIDED) or row.return_sample_keys:
+		frappe.throw(_("Only an unbound return awaiting dispatch can be linked."))
+	_active_order(order, allow_completed=True)
+	_verify_po(order, allow_completed=True)
+	names = _sample_ids(samples)
+	if len(names) != len(_sample_ids(row.sample_ids)):
+		frappe.throw(_("The verified sample list must match the legacy shipment count."))
+	decision = _text(reason, _("Verified legacy sample mapping"), 1000)
+	keys = _return_sample_keys(names, _assert_return_samples(order, names, excluding=row.name))
+	if not keys:
+		frappe.throw(_("Legacy return verification requires stable intake keys."))
+	frappe.db.savepoint("ngs_bind_legacy_return")
+	try:
+		row.db_set("return_sample_keys", keys)
+		row.add_comment("Info", text=escape(decision))
+	except Exception:
+		frappe.db.rollback(save_point="ngs_bind_legacy_return")
+		raise
 	return _public_fields(row)
 
 
@@ -302,7 +365,10 @@ def confirm_dispatch(shipment, actual_cost):
 	if row.status != LABELED or not row.terms_confirmed:
 		frappe.throw(_("Issue an authorized label before confirming dispatch."))
 	if row.direction == "Return":
-		_assert_return_samples(order, _sample_ids(row.sample_ids), excluding=row.name)
+		if not row.return_sample_keys:
+			frappe.throw(_("Confirm the legacy sample identities before dispatch."))
+		owned = _samples_on_order(order, for_update=True)
+		_assert_return_samples(order, _return_sample_names(row, owned, strict=True), excluding=row.name)
 	shipping = money(actual * Decimal("1.05")) if row.payer == "Company" and row.allow_freight else money(0)
 	return_fee = money(100) if row.direction == "Return" and row.allow_return_fee else money(0)
 	frappe.db.savepoint("ngs_mock_dispatch")
@@ -354,7 +420,7 @@ def set_return_intent(project, samples, choice):
 	owned = _samples_on_order(order, for_update=True)
 	if not names or choice not in RETURN_CHOICES or any(name not in owned or owned[name].project != project for name in names):
 		frappe.throw(_("Select received samples in this project and a return preference."))
-	if set(names) & _reserved_samples(order, for_update=True):
+	if set(names) & _reserved_samples(order, for_update=True, owned=owned):
 		frappe.throw(_("A return shipment already reserves a selected sample. Contact the lab to make changes."))
 	for name in names:
 		frappe.db.set_value(SAMPLE, name, "intake_return_requested", choice)

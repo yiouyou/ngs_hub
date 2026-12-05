@@ -1245,6 +1245,9 @@ frappe.ready(() => {
                 ${result.report ? ` · <a href="${escape(result.report)}">QC report</a>` : ''}
                 ${result.figure ? ` · <a href="${escape(result.figure)}">QC figure</a>` : ''}
               </li>`).join('')}</ul>` : '<span class="ngs-muted">QC pending</span>'}
+            ${sample.deliverables?.length ? `<ul>${sample.deliverables.map((file) => `
+              <li><a href="${escape(file.download)}">Download deliverable: ${escape(file.reference)}</a></li>`).join('')}</ul>` : ''}
+            ${sample.return_shipment ? `<span>Return: ${escape(sample.return_shipment.status)} · ${escape(sample.return_shipment.reference)}</span>` : ''}
           </div>`).join('')}</div>
       </section>`).join('') : '<p class="ngs-muted">No samples registered yet.</p>';
     return `

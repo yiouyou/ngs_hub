@@ -16,7 +16,7 @@ extend_doctype_class = {
 		"ngs_hub.api.qc_notifications.QCEmailQueueGuardMixin",
 		"ngs_hub.api.finance_notices.FinanceEmailQueueGuardMixin",
 	],
-	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin"],
+	"File": ["ngs_hub.api.invoice_files.InvoiceFileGuardMixin", "ngs_hub.api.lims_files.DeliverableFileGuardMixin"],
 }
 
 doc_events = {

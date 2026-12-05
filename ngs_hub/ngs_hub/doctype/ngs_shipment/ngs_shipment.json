@@ -3,7 +3,7 @@
  "name": "NGS Shipment",
  "module": "NGS Hub",
  "field_order": [
-  "reference", "order", "customer", "direction", "status", "sample_ids", "mock_carrier",
+  "reference", "order", "customer", "direction", "status", "sample_ids", "return_sample_keys", "mock_carrier",
   "tracking_number", "terms_confirmed", "payer", "allow_freight", "allow_return_fee", "allow_carrier_fallback", "estimated_cost", "terms_reason",
   "approved_by", "approved_at", "actual_cost", "shipping_charge", "return_fee", "dispatched_by",
   "dispatched_at"
@@ -15,6 +15,7 @@
   {"fieldname": "direction", "fieldtype": "Select", "label": "Direction", "options": "Inbound\nReturn", "read_only": 1},
   {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending Terms\nReady for Label\nLabel Ready\nDispatched\nVoided", "read_only": 1, "in_list_view": 1},
   {"fieldname": "sample_ids", "fieldtype": "Long Text", "label": "Return Samples", "read_only": 1},
+  {"fieldname": "return_sample_keys", "fieldtype": "Long Text", "label": "Stable Return Sample Keys", "read_only": 1, "hidden": 1},
   {"fieldname": "mock_carrier", "fieldtype": "Data", "label": "Simulated Carrier", "read_only": 1},
   {"fieldname": "tracking_number", "fieldtype": "Data", "label": "Simulated Tracking Number", "read_only": 1},
   {"fieldname": "terms_confirmed", "fieldtype": "Check", "label": "PO Terms Confirmed", "read_only": 1},
