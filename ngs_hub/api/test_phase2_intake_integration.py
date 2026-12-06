@@ -151,8 +151,13 @@ def run_smoke_test():
 		assert data["sample_qc"] == {"PASS": 6, "FAIL": 0, "Pending": 2}
 		assert data["order"] == order.name
 		assert unreleased not in str(data) and draft not in str(data) and "/private/files/" not in str(data)
+		library_type = project_qc.LIBRARIES["dna"]
+		library = frappe.get_doc(library_type, published[0])
+		file = frappe.get_doc("File", project_qc._private_artifact(library_type, library, "qc_result"))
+		original = file.get_content(encodings=())
+		assert original.startswith(b"%PDF")
 		project_qc.download_library_qc("dna", published[0], "report")
-		assert frappe.local.response.filecontent.startswith(b"%PDF")
+		assert frappe.local.response.filecontent == original
 		_rejected(frappe.PermissionError, project_qc.download_library_qc, "dna", unreleased, "report")
 
 		frappe.set_user(actor)

@@ -112,9 +112,8 @@ def download_library_qc(library_type, library_name, artifact):
 	if not name:
 		frappe.throw(_("QC result unavailable."), frappe.PermissionError)
 	file = frappe.get_doc("File", name)
-	content = file.get_content()
 	frappe.local.response.filename = file.file_name
-	frappe.local.response.filecontent = content.encode("utf-8") if isinstance(content, str) else content
+	frappe.local.response.filecontent = file.get_content(encodings=())
 	frappe.local.response.type = "download"
 
 
