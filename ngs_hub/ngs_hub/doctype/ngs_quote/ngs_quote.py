@@ -331,10 +331,6 @@ class NGSQuote(Document):
 				unit_price += self.get_service_price("NUCLEI_EXTRACTION")
 				pricing_notes.append(_("Nuclei extraction added."))
 			if item.onsite_service:
-				if not item.onsite_location:
-					notes.append(_("On-site service requires a location."))
-				if not item.onsite_address:
-					notes.append(_("On-site service requires an address."))
 				location_issue = self.get_onsite_location_issue(item)
 				if location_issue:
 					notes.append(location_issue)
@@ -361,8 +357,12 @@ class NGSQuote(Document):
 		return missing_info
 
 	def get_onsite_location_issue(self, item):
-		if not item.onsite_service or not item.onsite_location or not item.onsite_address:
+		if not item.onsite_service:
 			return None
+		if not item.onsite_location:
+			return _("On-site service requires a location.")
+		if not (item.onsite_address or "").strip():
+			return _("On-site service requires an address.")
 		address_state = extract_us_state(item.onsite_address)
 		if not address_state:
 			return _("On-site address must include a US state abbreviation or state name.")

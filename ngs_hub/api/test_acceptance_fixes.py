@@ -67,6 +67,28 @@ def run_local_acceptance():
 		for overrides, expected in (({}, 1), ({"quantity": 2}, 2)):
 			saved = portal.create_quote({"items": [item | overrides]})["name"]
 			assert frappe.get_doc("NGS Quote", saved).items[0].quantity == expected
+		reads_item = {field: value for field, value in item.items() if field != "million_reads_per_sample"}
+		reads_tag = f"QA explicit reads {key}"
+		for reads in (0, "0", -1, False, True, "NaN", "Infinity"):
+			_rejected(frappe.ValidationError, portal.create_quote, {
+				"items": [reads_item | {"million_reads_per_sample": reads}], "custom_project_description": reads_tag,
+			})
+		assert not frappe.db.exists("NGS Quote", {"custom_project_description": reads_tag})
+		for overrides, expected in (({}, 1), ({"million_reads_per_sample": None}, 1), ({"million_reads_per_sample": 201}, 201)):
+			saved = portal.create_quote({"items": [reads_item | overrides]})["name"]
+			assert frappe.get_doc("NGS Quote", saved).items[0].million_reads_per_sample == expected
+		onsite = {"project_type": "10x 3' Transcriptome", "sample_type": "Fresh Cells", "onsite_service": 1}
+		for address, expected_status, fee in (
+			("", "Pending", 0),
+			("   ", "Pending", 0),
+			("100 Synthetic Street, NY 10001", "Pending", 0),
+			("100 Synthetic Street, MA 02101", "Draft", portal.get_service_price("ONSITE_SERVICE")),
+		):
+			onsite_quote = portal.create_quote({
+				"items": [onsite | {"onsite_location": "Massachusetts", "onsite_address": address}],
+			})
+			assert onsite_quote["status"] == expected_status
+			assert onsite_quote["total_amount"] == portal.get_service_price("10X_3_TRANSCRIPTOME") + fee
 		wgs = {"service": "WGS_30X", "project_type": "WGS", "sample_type": "DNA", "quantity": 1}
 		depth_tag = f"QA coverage {key}"
 		for depth in (0, "0", "0x", -1, 61, False):
@@ -101,6 +123,8 @@ def run_local_acceptance():
 		print("P-01: portal original authorized narrowly; customer and unrelated File denied")
 		print("C-10: invalid quantities rejected; omitted and valid values preserved")
 		print("C-09: explicit zero and out-of-range WGS coverage rejected; omitted, 1x and 60x preserved")
+		print("C-09: explicit invalid Reads rejected; omitted and valid Reads preserved")
+		print("C-09: on-site fees apply only with a consistent address")
 		print("R-05: identical keyed quote replay reused; changed payload and outdated customer denied; distinct submissions independent")
 	finally:
 		frappe.db.rollback(save_point="acceptance_fixes")

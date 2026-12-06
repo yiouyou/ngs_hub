@@ -16,7 +16,7 @@ from ngs_hub.api.order_pricing import customer_discount, order_total
 from ngs_hub.api.pricing_snapshot import get_recorded_breakdown
 from ngs_hub.api.purchase_authorization import fingerprint
 from ngs_hub.api.purchase_authorization import money as po_money
-from ngs_hub.api.quote_products import validate_number
+from ngs_hub.api.quote_products import get_product, validate_number
 from ngs_hub.api.sequencing_pricing import SMALL_FRAGMENT_DNA, catalog_price
 from ngs_hub.api.user_roles import ensure_ngs_external_customer_user
 from ngs_hub.ngs_hub.doctype.ngs_quote.ngs_quote import (
@@ -944,15 +944,22 @@ def create_quote(payload, request_key=None):
 		if isinstance(quantity, bool):
 			frappe.throw(_("Quantity must be a number."))
 		validate_number(quantity, _("Quantity"), positive=True)
+		project_type = item.get("project_type")
+		product = get_product(project_type)
+		reads = item.get("million_reads_per_sample")
+		if product and product["reads"] and reads not in (None, ""):
+			if isinstance(reads, bool):
+				frappe.throw(_("Reads (M) must be a number."))
+			validate_number(reads, _("Reads (M)"), positive=True)
 		quote.append("items", {
 			"service": item.get("service"),
-			"project_type": item.get("project_type"),
+			"project_type": project_type,
 			"sample_type": item.get("sample_type"),
 			"description": item.get("description"),
 			"quantity": quantity,
 			"species": item.get("species"),
 			"read_depth": item.get("read_depth"),
-			"million_reads_per_sample": item.get("million_reads_per_sample"),
+			"million_reads_per_sample": reads,
 			"add_on_sequencing": item.get("add_on_sequencing"),
 			"data_analysis": item.get("data_analysis"),
 			"onsite_service": item.get("onsite_service"),
