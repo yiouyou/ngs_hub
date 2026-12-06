@@ -4,6 +4,10 @@
 {% block footer %}{% endblock %}
 
 {% block page_content %}
+{% macro sample_submission_links() %}
+  <a href="/assets/ngs_hub/downloads/sample-registration-form-20261110-draft.xlsx" download><span class="ngs-download-icon" aria-hidden="true"></span> Download Sample Registration Form</a>
+  <a href="/assets/ngs_hub/downloads/sample-submission-guidelines-20261110-draft.pdf" target="_blank" rel="noopener">View Sample Submission Guidelines</a>
+{% endmacro %}
 <div class="ngs-portal">
   {% set active_page = "portal" %}
   {% include "templates/includes/ngs_topbar.html" %}
@@ -29,7 +33,7 @@
     </div>
     <div class="ngs-downloads" aria-label="Quote resources">
       <a href="/assets/ngs_hub/downloads/w9-athenomics.pdf" download aria-label="Download W-9"><span class="ngs-download-icon" aria-hidden="true"></span> W-9</a>
-      <a href="/assets/ngs_hub/downloads/sample-registration-form.xlsx" download aria-label="Download sample registration form"><span class="ngs-download-icon" aria-hidden="true"></span> Sample registration form</a>
+      {{ sample_submission_links() }}
     </div>
     <form id="ngs-quote-form" class="ngs-form">
       <div class="ngs-quote-header">
@@ -58,9 +62,14 @@
           </label>
           <p class="ngs-orderable-note" id="ngs-orderable-note"></p>
         </div>
-        <label>Sample registration form
-          <input name="sample_registration_form" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" required>
-        </label>
+        <div>
+          <div class="ngs-downloads" aria-label="Sample submission resources">
+            {{ sample_submission_links() }}
+          </div>
+          <label>Sample registration form
+            <input name="sample_registration_form" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" required>
+          </label>
+        </div>
         <div class="ngs-po-row">
           <div class="ngs-po-primary">
             <label>Purchase authorization
