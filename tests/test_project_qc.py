@@ -159,7 +159,9 @@ class ProjectQCTest(unittest.TestCase):
 		self.library("RELEASED", "PASS", qc_result=url)
 		self.rows["File"] = [Row(name="FILE", file_url=url, is_private=1, attached_to_doctype=qc.LIBRARIES["dna"],
 			attached_to_name="RELEASED", attached_to_field="qc_result")]
-		self.frappe.get_doc.return_value = SimpleNamespace(file_name="synthetic.pdf", get_content=lambda: b"synthetic")
+		content = b"\x00\xffsynthetic"
+		read_content = Mock(return_value=content)
+		self.frappe.get_doc.return_value = SimpleNamespace(file_name="synthetic.pdf", get_content=read_content)
 		projects = self.projects(selected_project="FOREIGN")
 		self.assertNotIn("FOREIGN", projects)
 		result = projects["P1"]["batches"][0]["samples"][0]["results"][0]
@@ -167,7 +169,8 @@ class ProjectQCTest(unittest.TestCase):
 			"library_type=dna&library_name=RELEASED&artifact=report")
 		self.assertNotIn(url, str(projects))
 		qc.download_library_qc("dna", "RELEASED", "report")
-		self.assertEqual(self.frappe.local.response.filecontent, b"synthetic")
+		self.assertEqual(self.frappe.local.response.filecontent, content)
+		read_content.assert_called_once_with(encodings=())
 		self.frappe.get_doc.assert_called_once_with("File", "FILE")
 
 		self.frappe.session.user = "other@example.invalid"
