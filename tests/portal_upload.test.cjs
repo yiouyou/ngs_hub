@@ -32,6 +32,23 @@ test('Frappe validation is readable and never displays tracebacks or HTML', () =
   assert.match(uploadReason(502, null), /server/);
 });
 
+test('registration sends only the applicable PO reference even when FormData omits the selector', async () => {
+  const requests = [];
+  const { uploadFile, registrationUploadFields } = portal(async (url, { body }) => {
+    requests.push([body.get('quote'), body.get('purpose'), body.get('po_file_id'), body.get('authorization')]);
+    return Response.json({ message: { file_url: '/private/files/reg.xlsx', file_id: 'reg' } });
+  });
+  const file = new File(['sheet'], 'reg.xlsx');
+  const submit = (data, po) => uploadFile(file, 'Registration', registrationUploadFields(data, po));
+  await submit({ quote: 'Q1' }, { file_id: 'P1' });
+  await submit({ quote: 'Q1', purchase_authorization: '' }, { file_id: 'P1' });
+  await submit({ quote: 'Q1', purchase_authorization: 'NPA-1' }, null);
+  assert.deepEqual(requests, [
+    ['Q1', 'registration', 'P1', null],
+    ['Q1', 'registration', null, 'NPA-1'],
+  ]);
+});
+
 test('failed uploads can be retried; successful uploads are reused only for the same file', async () => {
   let calls = 0;
   const { uploadFile } = portal(async (url, request) => {

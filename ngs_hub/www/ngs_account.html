@@ -1525,6 +1525,13 @@ frappe.ready(() => {
     return data.message;
   }
 
+  function registrationUploadFields(data, po) {
+    return {
+      quote: data.quote, purpose: 'registration',
+      ...(po ? { po_file_id: po.file_id } : { authorization: data.purchase_authorization }),
+    };
+  }
+
   function refreshPurchaseChoices(form) {
     const control = form.elements.purchase_authorization;
     const quote = state.quotes.find(q => q.name === form.elements.quote.value);
@@ -1749,10 +1756,7 @@ frappe.ready(() => {
       const po = approved ? null : await uploadFile(poFile, 'PO file', {
         quote: data.quote, purpose: 'po', kind: data.purchase_document_kind,
       });
-      const registration = await uploadFile(sample, 'Sample registration form', {
-        quote: data.quote, purpose: 'registration', po_file_id: po?.file_id || '',
-        authorization: data.purchase_authorization,
-      });
+      const registration = await uploadFile(sample, 'Sample registration form', registrationUploadFields(data, po));
       data.po_file = po?.file_url || null;
       data.po_file_id = po?.file_id;
       data.sample_registration_form = registration?.file_url || null;
