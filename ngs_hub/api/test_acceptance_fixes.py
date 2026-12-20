@@ -1,11 +1,12 @@
 """Regression for private PO review and quote quantity handling."""
 
+from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
 
 from ngs_hub.api import portal
-from ngs_hub.api.purchase_authorization import AUTH, download_po_original
+from ngs_hub.api.purchase_authorization import AUTH, download_po_original, stage_purchase_email
 from ngs_hub.api.test_phase2_intake_integration import _rejected, _require_local
 from ngs_hub.api.test_po_browser_fixture import prepare
 
@@ -14,6 +15,42 @@ def _input_file(filename, body):
 	return frappe.get_doc({
 		"doctype": "File", "file_name": filename, "content": body, "is_private": 1,
 	}).insert(ignore_permissions=True)
+
+
+def _mail_original(key, staff, website_user):
+	from ngs_hub.api import procurement_mail
+	from ngs_hub.api.test_cxml_offline_integration import _mock_inbox, _receive_mime
+
+	frappe.set_user("Administrator")
+	account = _mock_inbox(key)
+	body = f"<cXML><Request><OrderRequest><OrderRequestHeader orderID='PO-{key}'/></OrderRequest></Request></cXML>".encode()
+	with patch.object(frappe, "enqueue"):
+		email = _receive_mime(account, "Purchase Order", "Review", key, [
+			("purchase.xml", body), ("other.xml", b"<other/>")])
+		repeat = _receive_mime(account, "Purchase Order", "Review again", key + "-repeat", [("copy.xml", body)])
+	files = [frappe.get_doc("File", name) for name in procurement_mail._attachments(email)]
+	original, other = sorted(files, key=lambda f: f.file_name != "purchase.xml")
+	copy = frappe.get_doc("File", procurement_mail._attachments(repeat)[0])
+	assert copy.content_hash == original.content_hash
+	name = stage_purchase_email(original.name)
+	review = procurement_mail._stage(repeat, copy, {"po": f"PO-{key}"}, reason="Conflicting instruction")
+	assert name and review and name != review
+	frappe.set_user(website_user)
+	_rejected(frappe.PermissionError, download_po_original, name)
+	frappe.set_user(staff)
+	_rejected(frappe.PermissionError, original.check_permission, "read")
+	for auth in (name, review):
+		download_po_original(auth)
+		assert frappe.local.response.filecontent == body
+	with patch.object(type(original), "get_content", return_value=b"changed"):
+		_rejected(frappe.PermissionError, download_po_original, name)
+	frappe.db.set_value("Communication", email.name, "sent_or_received", "Sent")
+	_rejected(frappe.PermissionError, download_po_original, name)
+	frappe.db.set_value("Communication", email.name, "sent_or_received", "Received")
+	for replacement in (other, copy):
+		frappe.db.set_value(AUTH, name, "source_file", replacement.name)
+		_rejected(frappe.PermissionError, download_po_original, name)
+	print("P-01: staff mail originals and review copies only; customer, tampering and substituted links denied")
 
 
 def run_local_acceptance():
@@ -55,6 +92,7 @@ def run_local_acceptance():
 		doc.save()
 		_rejected(frappe.PermissionError, download_po_original, name)
 
+		_mail_original(key, staff, client["email"])
 		frappe.set_user(client["email"])
 		item = {"service": "SEQ_ONLY_1M_READS", "project_type": "Sequencing Only - 1M Reads",
 			"sample_type": "Library", "million_reads_per_sample": 100}

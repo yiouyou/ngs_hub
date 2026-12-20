@@ -150,6 +150,9 @@ def _is_portal_original(auth, file):
 
 @frappe.whitelist(methods=["GET"])
 def download_po_original(authorization: str):
+	from frappe.core.doctype.file.file import get_content_hash
+	from ngs_hub.api.procurement_mail import is_mail_original
+
 	if not {"NGS Internal Staff", "System Manager"}.intersection(frappe.get_roles()):
 		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
 	auth = frappe.get_doc(AUTH, authorization)
@@ -160,11 +163,13 @@ def download_po_original(authorization: str):
 	if not (file.is_private and (file.file_url or "").startswith("/private/files/")
 		and (file.file_name or "").lower().endswith(PO_EXTENSIONS)):
 		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
-	if not _is_portal_original(auth, file):
+	if not (_is_portal_original(auth, file) or is_mail_original(auth, file)):
 		file.check_permission("read")
-	content = file.get_content()
+	content = file.get_content(encodings=[])
+	if file.content_hash and get_content_hash(content) != file.content_hash:
+		frappe.throw(_("PO original unavailable."), frappe.PermissionError)
 	frappe.local.response.filename = file.file_name
-	frappe.local.response.filecontent = content.encode("utf-8") if isinstance(content, str) else content
+	frappe.local.response.filecontent = content
 	frappe.local.response.type = "download"
 
 

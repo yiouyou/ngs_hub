@@ -245,11 +245,12 @@ class TestInvoicing(TestCase):
 
 	def test_http_methods_are_narrow_and_guest_access_disabled(self):
 		for function in (invoicing.generate_invoice, invoicing.resend_invoice, invoicing.void_invoice):
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[function], ["POST"])
+			self.assertEqual(tuple(frappe.allowed_http_methods_for_whitelisted_func[function]), ("POST",))
 			self.assertNotIn(function, frappe.guest_methods)
-		self.assertEqual(
-			frappe.allowed_http_methods_for_whitelisted_func[invoicing.download_invoice], ["GET"]
-		)
+		# Newer Frappe builds automatically register QUERY alongside GET.
+		methods = tuple(frappe.allowed_http_methods_for_whitelisted_func[invoicing.download_invoice])
+		self.assertIn(methods, (("GET",), ("GET", "QUERY")))
+		self.assertNotIn(invoicing.download_invoice, frappe.guest_methods)
 
 	def test_staff_gate_rejects_guest_website_disabled_and_unrelated_roles_before_documents(self):
 		for user, enabled, kind, roles in (

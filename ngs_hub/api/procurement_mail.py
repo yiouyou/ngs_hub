@@ -140,8 +140,26 @@ def _quote_hints(quotes):
 	return f"{hints} (+{len(valid) - 10} more)" if len(valid) > 10 else hints
 
 
+def _mail_key(email, file):
+	return fingerprint("mail", (email.sender or "").strip().lower(), file.content_hash or file.name)
+
+
+def _review_key(email, file):
+	return fingerprint("mail-review", email.name, file.name)
+
+
+def is_mail_original(auth, file):
+	"""Only the immutable intake evidence can extend review access beyond File permissions."""
+	if (not auth.source_email or not auth.source_key or not file.content_hash
+			or file.attached_to_doctype != "Communication" or file.attached_to_name != auth.source_email):
+		return False
+	email = frappe.get_doc("Communication", auth.source_email)
+	return (is_purchase_mail(email) and email.owner == file.owner
+		and auth.source_key in (_mail_key(email, file), _review_key(email, file)))
+
+
 def _stage(email, file, data, *, reason=None, quotes=()):
-	key = fingerprint("mail", (email.sender or "").strip().lower(), file.content_hash or file.name)
+	key = _mail_key(email, file)
 	kind = data.get("kind") or "Standard"
 	number = (data.get("po") or "").strip()
 	values = {"source_email": email.name, "po_number": number if re.fullmatch(TOKEN, number) else None}
@@ -157,7 +175,7 @@ def _stage(email, file, data, *, reason=None, quotes=()):
 			frappe.db.set_value(AUTH, name, "review_notes", notes)
 		return name
 	# Keep this message's evidence without changing an earlier intake or an approved PO.
-	return stage_intake(kind, file.name, fingerprint("mail-review", email.name, file.name),
+	return stage_intake(kind, file.name, _review_key(email, file),
 		review_notes=notes, **values)
 
 

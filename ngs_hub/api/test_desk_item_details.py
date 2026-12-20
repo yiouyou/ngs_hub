@@ -229,7 +229,9 @@ class TestPortalOrderSource(TestCase):
 			patch.object(portal, "get_current_customer", return_value="CUSTOMER"),
 			patch.object(portal, "validate_customer_quote", return_value="QUOTE-45X"),
 			patch.object(frappe.db, "get_value", return_value=frappe._dict(customer="CUSTOMER", order=None)),
-			patch.object(purchase_authorization, "checked_private_file", return_value=None),
+			patch.object(purchase_authorization, "registration_file", return_value=frappe._dict(
+				name="FORM-TEST", file_url="/private/files/test.xlsx")),
+			patch.object(purchase_authorization, "check_registration_scope") as check_scope,
 			patch.object(portal, "notify_order_created"),
 			patch.object(frappe, "get_doc", side_effect=capture),
 			patch.object(NGSOrder, "insert") as insert,
@@ -245,6 +247,8 @@ class TestPortalOrderSource(TestCase):
 				}
 			)
 			self.assertEqual(captured[0]["quote"], "QUOTE-45X")
+			check_scope.assert_called_once_with("FORM-TEST", "QUOTE-45X", "AUTH-TEST")
+			self.assertEqual(order.flags.sample_registration_file_id, "FORM-TEST")
 			self.assertNotIn("items", captured[0])
 			self.assertFalse(order.items)
 			insert.assert_called_once_with(ignore_permissions=True)

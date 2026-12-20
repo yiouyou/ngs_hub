@@ -400,8 +400,10 @@ class TestSequencingControllers(DeskQuoteTestCase):
 		with (
 			patch.object(frappe, "get_cached_doc", return_value=quote),
 			patch.object(frappe.db, "get_value", return_value=270.5),
+			patch("ngs_hub.ngs_hub.doctype.ngs_order.ngs_order.reserve") as reserve,
 		):
 			order.validate()
+			reserve.assert_called_once_with(order, None)
 		self.assertEqual(order.sequencing_pricing_version, 1)
 		self.assertEqual(json.loads(order.sequencing_pricing_rates), parameters)
 		self.assertEqual((order.items[0].unit_price, order.items[0].amount), (270.5, 541))
@@ -427,9 +429,11 @@ class TestSequencingControllers(DeskQuoteTestCase):
 			patch.object(NGSOrder, "load_doc_before_save"),
 			patch.object(NGSOrder, "check_permission"),
 			patch.object(NGSOrder, "save", side_effect=order.validate),
+			patch("ngs_hub.ngs_hub.doctype.ngs_order.ngs_order.reserve") as reserve,
 			patch.object(NGSOrder, "add_comment") as audit,
 		):
 			adjust_order(order.name, items=[{"name": "ORDER-ROW", "quantity": 4}], reason="Correct received sample count")
+			reserve.assert_called_once()
 			audit.assert_called_once()
 		self.assertEqual(order.sequencing_pricing_version, 1)
 		self.assertEqual(json.loads(order.sequencing_pricing_rates), parameters)
@@ -481,8 +485,10 @@ class TestSequencingControllers(DeskQuoteTestCase):
 		with (
 			patch.object(frappe, "get_cached_doc", return_value=quote),
 			patch.object(frappe.db, "get_value", return_value=303),
+			patch("ngs_hub.ngs_hub.doctype.ngs_order.ngs_order.reserve") as reserve,
 		):
 			order.validate()
+			reserve.assert_called_once_with(order, None)
 		self.assertEqual(order.sequencing_pricing_version, 0)
 		self.assertEqual((order.items[0].unit_price, order.items[0].amount), (303, 606))
 		self.assert_snapshot(order.items[0], [570, 36])
@@ -495,7 +501,7 @@ class TestSequencingControllers(DeskQuoteTestCase):
 				"__islocal": 1,
 				"quote": quote.name,
 				"customer": quote.customer,
-				"no_po_available": 1,
+				"purchase_authorization": "AUTH-PRICING",
 				"sample_registration_form": "/private/files/in-memory-only.xlsx",
 				"items": [],
 			}
