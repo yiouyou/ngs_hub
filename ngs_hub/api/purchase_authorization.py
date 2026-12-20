@@ -14,6 +14,7 @@ SUBMISSION = "NGS PO Submission"
 ORDER = "NGS Order"
 CENT = Decimal("0.01")
 PO_EXTENSIONS = (".pdf", ".xml", ".cxml")
+REGISTRATION_EXTENSIONS = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt")
 
 
 def money(value):
@@ -71,11 +72,16 @@ def check_use(auth, customer, quote, items, requested, previous=0, on_date=None,
 	return used - previous + amount
 
 
-def checked_private_file(url):
-	name = frappe.db.get_value("File", {
+def checked_private_file(url, file_id=None):
+	filters = {
 		"file_url": url, "owner": frappe.session.user, "is_private": 1,
 		"attached_to_doctype": ("is", "not set"),
-	}, "name") if url and isinstance(url, str) and url.startswith("/private/files/") else None
+	}
+	if file_id is not None:
+		if not isinstance(file_id, str) or not file_id:
+			frappe.throw(_("Invalid upload reference."), frappe.PermissionError)
+		filters["name"] = file_id
+	name = frappe.db.get_value("File", filters, "name") if isinstance(url, str) and url.startswith("/private/files/") else None
 	if not name:
 		frappe.throw(_("Upload a new private file from this account."), frappe.PermissionError)
 	return name
@@ -99,10 +105,12 @@ def stage_purchase_email(file_name):
 	return stage_candidate(email, file)
 
 
-def stage_uploaded_po(customer, quote, url, kind="Standard"):
+def stage_uploaded_po(customer, quote, url, kind="Standard", file_id=None):
 	if kind not in ("Standard", "Blanket"):
 		frappe.throw(_("Unsupported purchase order type."))
-	file = checked_private_file(url)
+	file = checked_private_file(url, file_id)
+	if frappe.db.exists(SUBMISSION, {"registration": file}):
+		frappe.throw(_("A saved registration cannot be used as a PO original."))
 	if not frappe.db.get_value("File", file, "file_name").lower().endswith(PO_EXTENSIONS):
 		frappe.throw(_("Upload a PDF or XML purchase order."))
 	content_hash = frappe.db.get_value("File", file, "content_hash") or file
@@ -160,16 +168,24 @@ def download_po_original(authorization: str):
 	frappe.local.response.type = "download"
 
 
-def registration_file(url=None, *, saved_id=None):
-	name = saved_id or checked_private_file(url)
+def registration_file(url=None, *, saved_id=None, file_id=None):
+	name = saved_id or checked_private_file(url, file_id)
 	file = frappe.db.get_value("File", {"name": name, "is_private": 1, "owner": frappe.session.user,
 		"attached_to_doctype": ("is", "not set")}, ["name", "file_name", "file_url", "file_size"], as_dict=True,
 		for_update=True)
 	if not file or not (file.file_url or "").startswith("/private/files/") or (url and file.file_url != url):
 		frappe.throw(_("Upload a new private registration form from this account."), frappe.PermissionError)
-	if not file.file_size or not file.file_name.lower().endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt")):
+	if frappe.db.exists(AUTH, {"source_file": name}):
+		frappe.throw(_("A PO original cannot be used as a registration form."))
+	if not file.file_size or not file.file_name.lower().endswith(REGISTRATION_EXTENSIONS):
 		frappe.throw(_("Upload a nonempty registration form in a supported format."))
 	return file
+
+
+def check_registration_scope(file_id, quote, authorization):
+	link = frappe.db.get_value(SUBMISSION, {"registration": file_id}, ["quote", "authorization"], as_dict=True)
+	if link and (link.quote != quote or link.authorization != authorization):
+		frappe.throw(_("Upload a separate registration for this quote and PO."), frappe.PermissionError)
 
 
 def submission_filters(customer, quote, authorization):
@@ -179,11 +195,13 @@ def submission_filters(customer, quote, authorization):
 def submit_portal_po(customer, quote, payload):
 	# create_order holds the quote lock. Do not replace a saved form on a replay.
 	url = payload.get("sample_registration_form")
-	form = registration_file(url) if url else None
+	form = registration_file(url, file_id=payload.get("registration_id")) if url else None
 	if form and url == payload["po_file"]:
 		frappe.throw(_("Select separate files for the PO and the registration form."))
 	kind = payload.get("purchase_document_kind") or "Standard"
-	name = stage_uploaded_po(customer, quote, payload["po_file"], kind)
+	name = stage_uploaded_po(customer, quote, payload["po_file"], kind, payload.get("po_file_id"))
+	if form:
+		check_registration_scope(form.name, quote, name)
 	auth = frappe.db.get_value(AUTH, name, ["status", "customer", "kind", "quote"], as_dict=True, for_update=True)
 	if not auth or auth.customer != customer or auth.kind != kind or (kind == "Standard" and auth.quote != quote):
 		frappe.throw(_("This PO cannot be used for this quote."), frappe.PermissionError)

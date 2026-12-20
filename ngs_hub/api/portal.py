@@ -995,7 +995,13 @@ def cancel_quote(quote):
 
 @frappe.whitelist(methods=["POST"])
 def create_order(payload):
-	from ngs_hub.api.purchase_authorization import registration_file, saved_registration, submit_portal_po
+	from ngs_hub.api.purchase_authorization import (
+		check_registration_scope,
+		registration_file,
+		saved_registration,
+		submit_portal_po,
+	)
+
 	customer = get_current_customer()
 	if not customer:
 		frappe.throw(_("No NGS Customer is linked to this user yet. Please contact Athenomics."))
@@ -1022,7 +1028,11 @@ def create_order(payload):
 			frappe.throw(_("Select an approved PO or upload the original PO."))
 		return submit_portal_po(customer, quote, payload)
 	url = payload.get("sample_registration_form")
-	form = registration_file(url) if url else saved_registration(customer, quote, authorization)
+	if url:
+		form = registration_file(url, file_id=payload.get("registration_id"))
+		check_registration_scope(form.name, quote, authorization)
+	else:
+		form = saved_registration(customer, quote, authorization)
 	return place_authorized_order(quote, customer, authorization, form.file_url, form.name, notes=payload.get("notes"))
 
 
@@ -1074,23 +1084,16 @@ def get_purchase_authorizations():
 
 @frappe.whitelist(methods=["POST"])
 def upload_purchase_xml():
-	from werkzeug.utils import secure_filename
+	return upload_order_file("", "xml")
 
-	from ngs_hub.api.procurement_mail import MAX_ATTACHMENT, parse_attachment
 
-	if not get_current_customer():
+@frappe.whitelist(methods=["POST"])
+def upload_order_file(quote: str, purpose: str, kind: str = "Standard", po_file_id: str = "", authorization: str = ""):
+	from ngs_hub.api.portal_upload import save_upload
+
+	customer = get_current_customer()
+	if not customer:
 		frappe.throw(_("A customer account is required."), frappe.PermissionError)
-	upload = frappe.request.files.get("file")
-	filename = secure_filename(upload.filename or "") if upload else ""
-	if not filename.lower().endswith((".xml", ".cxml")):
-		frappe.throw(_("Upload a cXML purchase order."))
-	content = upload.stream.read(MAX_ATTACHMENT + 1)
-	try:
-		terms = parse_attachment(filename, content)
-	except ValueError:
-		frappe.throw(_("The file is not a readable cXML purchase order."))
-	if not terms.get("is_po") or not terms.get("po"):
-		frappe.throw(_("The file must contain a purchase order number."))
-	file = frappe.get_doc({"doctype": "File", "file_name": filename, "content": content,
-		"is_private": 1}).insert(ignore_permissions=True)
-	return {"file_url": file.file_url}
+	if purpose != "xml" and not validate_customer_quote(quote, customer, require_orderable=True):
+		frappe.throw(_("Select a quote before uploading files."))
+	return save_upload(frappe.request.files.get("file"), customer, quote, purpose, kind, po_file_id, authorization)

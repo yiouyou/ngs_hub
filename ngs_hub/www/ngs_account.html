@@ -1502,24 +1502,27 @@ frappe.ready(() => {
   class UploadError extends Error {}
 
   const uploaded = new WeakMap();
-  async function uploadFile(file, label, method = 'upload_file') {
+  async function uploadFile(file, label, fields) {
     if (!file) return null;
-    if (uploaded.has(file)) return uploaded.get(file);
+    const scope = JSON.stringify(fields);
+    const saved = uploaded.get(file);
+    if (saved && saved.scope === scope) return saved.result;
     if (!file.size) throw new UploadError(label + ': The file is empty.');
     const form = new FormData();
     form.append('file', file, file.name);
     form.append('is_private', '1');
-    const response = await fetch(`/api/method/${method}`, {
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    const response = await fetch('/api/method/ngs_hub.api.portal.upload_order_file', {
       method: 'POST',
       headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token },
       body: form,
     }).catch(() => { throw new UploadError(label + ': Upload interrupted. Check your connection and retry.'); });
     const data = await response.json().catch(() => null);
-    if (!response.ok || data?.exc || !data?.message?.file_url) {
+    if (!response.ok || data?.exc || !data?.message?.file_url || !data.message.file_id) {
       throw new UploadError(label + ' (HTTP ' + response.status + '): ' + uploadReason(response.status, data));
     }
-    uploaded.set(file, data.message.file_url);
-    return data.message.file_url;
+    uploaded.set(file, { scope, result: data.message });
+    return data.message;
   }
 
   function refreshPurchaseChoices(form) {
@@ -1743,10 +1746,17 @@ frappe.ready(() => {
     feedback(form, '');
     let created;
     try {
-      const method = poFile && /\.(xml|cxml)$/i.test(poFile.name)
-        ? 'ngs_hub.api.portal.upload_purchase_xml' : 'upload_file';
-      data.po_file = approved ? null : await uploadFile(poFile, 'PO file', method);
-      data.sample_registration_form = await uploadFile(sample, 'Sample registration form');
+      const po = approved ? null : await uploadFile(poFile, 'PO file', {
+        quote: data.quote, purpose: 'po', kind: data.purchase_document_kind,
+      });
+      const registration = await uploadFile(sample, 'Sample registration form', {
+        quote: data.quote, purpose: 'registration', po_file_id: po?.file_id || '',
+        authorization: data.purchase_authorization,
+      });
+      data.po_file = po?.file_url || null;
+      data.po_file_id = po?.file_id;
+      data.sample_registration_form = registration?.file_url || null;
+      data.registration_id = registration?.file_id;
       const response = await frappe.call('ngs_hub.api.portal.create_order', { payload: JSON.stringify(data) });
       const result = response.message;
       if (result?.status === 'PO pending verification' && result.authorization) {
