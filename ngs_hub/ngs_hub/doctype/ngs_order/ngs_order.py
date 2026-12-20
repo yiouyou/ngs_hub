@@ -193,14 +193,6 @@ class NGSOrder(Document):
 			})
 
 	def attach_uploaded_files(self):
-		email_sample = self.flags.pop("sample_registration_source_id", None)
-		if email_sample:
-			file = frappe.get_doc("File", email_sample)
-			frappe.get_doc({
-				"doctype": "File", "file_name": file.file_name, "file_url": file.file_url, "is_private": 1,
-				"attached_to_doctype": self.doctype, "attached_to_name": self.name,
-				"attached_to_field": "sample_registration_form",
-			}).insert(ignore_permissions=True)
 		for fieldname in ("po_file", "sample_registration_form"):
 			file_url = self.get(fieldname)
 			if not file_url:

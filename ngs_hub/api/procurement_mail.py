@@ -268,7 +268,30 @@ def apply_verified_purchase(email, authenticated_sender):
 		if not actual or not actual <= allowed:
 			return review("Order services are outside the buyer's configured scope")
 	return place_authorized_order(quote, profile["customer"], auth_name, samples[0].file_url,
-		samples[0].name, notes=f"Verified purchase instruction: {email.name}")
+		samples[0].name, notes=f"Verified purchase instruction: {email.name}",
+		verified_email=(email, authenticated_sender))
+
+
+def copy_registration(email, authenticated_sender, customer, file_id, url):
+	"""Import only the registration from this verified message, never an arbitrary private URL."""
+	from frappe.core.doctype.file.file import get_content_hash
+
+	profile = _verified_profile(email, authenticated_sender)
+	source = frappe.get_doc("File", file_id, for_update=True)
+	if (
+		profile["customer"] != customer or source.attached_to_doctype != "Communication"
+		or source.attached_to_name != email.name or source.owner != email.owner
+		or not source.is_private or source.file_url != url or not (url or "").startswith("/private/files/")
+		or not SAMPLE_REGISTRATION.fullmatch(source.file_name or "")
+		or not 0 < (source.file_size or 0) <= MAX_ATTACHMENT
+	):
+		frappe.throw(_("Invalid procurement registration attachment."), frappe.PermissionError)
+	content = source.get_content(encodings=[])
+	if len(content) != source.file_size or get_content_hash(content) != source.content_hash:
+		frappe.throw(_("Registration attachment content has changed."))
+	return frappe.get_doc({
+		"doctype": "File", "file_name": source.file_name, "content": content, "is_private": 1,
+	}).insert(ignore_permissions=True)
 
 
 def _activate_structured_po(email, file, terms, profile, quote):

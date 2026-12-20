@@ -26,8 +26,8 @@ def _rejected(exception, fn, *args, **kwargs):
 	raise AssertionError(f"{fn.__name__} should have failed with {exception.__name__}")
 
 
-def _setup(*, second_line=False):
-	context = prepare()
+def _setup(*, second_line=False, queue_mail=False):
+	context = prepare(queue_mail=queue_mail)
 	key = uuid4().hex[:10]
 	quote = context["quotes"][0]
 	if second_line:

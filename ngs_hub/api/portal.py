@@ -1047,13 +1047,19 @@ def _existing_order(name, customer, authorization):
 	return {"name": name, "status": order.status}
 
 
-def place_authorized_order(quote, customer, authorization, sample_url, sample_file, notes=None):
+def place_authorized_order(quote, customer, authorization, sample_url, sample_file, notes=None, *, verified_email=None):
 	quote_row = frappe.db.get_value("NGS Quote", quote, ["customer", "order"], as_dict=True, for_update=True)
 	if not quote_row or quote_row.customer != customer:
 		frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
 	if quote_row.order:
 		return _existing_order(quote_row.order, customer, authorization)
 	validate_customer_quote(quote, customer, require_orderable=True)
+	if verified_email is not None:
+		from ngs_hub.api.procurement_mail import copy_registration
+
+		email, authenticated_sender = verified_email
+		registration = copy_registration(email, authenticated_sender, customer, sample_file, sample_url)
+		sample_url, sample_file = registration.file_url, registration.name
 	order = frappe.get_doc({
 		"doctype": "NGS Order",
 		"customer": customer,
@@ -1063,11 +1069,7 @@ def place_authorized_order(quote, customer, authorization, sample_url, sample_fi
 		"sample_registration_form": sample_url,
 		"notes": notes,
 	})
-	file = frappe.get_doc("File", sample_file) if sample_file else None
-	if file and file.attached_to_doctype == "Communication":
-		order.flags.sample_registration_source_id = file.name
-	else:
-		order.flags.sample_registration_file_id = sample_file
+	order.flags.sample_registration_file_id = sample_file
 	# Customer orders must inherit the validated quote, not a second, possibly incomplete item payload.
 	order.insert(ignore_permissions=True)
 	notify_order_created(order)

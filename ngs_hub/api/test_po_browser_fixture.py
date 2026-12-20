@@ -6,11 +6,12 @@ import frappe
 from frappe.utils import add_days, today
 
 
-def prepare():
+def prepare(*, queue_mail=False):
 	if frappe.local.site != "v16.localhost" or not frappe.conf.get("mute_emails"):
 		raise RuntimeError("Requires the muted v16.localhost site")
 	token = secrets.token_hex(4)
-	email = f"po-qa-{token}@example.invalid"
+	# Frappe discards .invalid recipients before building a queue entry.
+	email = f"po-qa-{token}@example.{'test' if queue_mail else 'invalid'}"
 	password = secrets.token_urlsafe(21) + "X8!"
 	user = frappe.get_doc({
 		"doctype": "User", "email": email, "first_name": "PO Browser QA",

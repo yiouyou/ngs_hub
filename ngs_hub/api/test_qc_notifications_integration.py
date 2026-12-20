@@ -28,7 +28,7 @@ def run_local_simulation():
 	frappe.set_user("Administrator")
 	frappe.db.savepoint("qc_notification_smoke")
 	try:
-		context, order, key = _setup()
+		context, order, key = _setup(queue_mail=True)
 		first = _receive(order, f"Batch A & {key}", [1, 2])
 		second = _receive(order, f"Batch B {key}", [3, 4, 5])
 		project = first["project"]
@@ -130,7 +130,7 @@ def run_local_simulation():
 		for i in range(20):
 			frappe.get_doc({"doctype": "NGS Project", "name": f"QC-RECENT-{key}-{i}",
 				"customer": context["customer"], "class_type": "DNAseq"}).db_insert()
-		other, other_order, _ = _setup()
+		other, other_order, _ = _setup(queue_mail=True)
 		other_receipt = _receive(other_order, f"Cross-customer {key}", [1])
 		other_project = other_receipt["project"]
 		address_changed = _qc(other, other_receipt, other_receipt["samples"][0], key)

@@ -71,7 +71,7 @@ def run_website_order_value_regression():
 def _followup_boundary():
 	context, order, key = _setup()
 	_config(context, key)
-	owner = frappe.get_doc({"doctype": "User", "email": f"owner-fin-{key}@example.invalid", "first_name": "Finance QA",
+	owner = frappe.get_doc({"doctype": "User", "email": f"owner-fin-{key}@example.test", "first_name": "Finance QA",
 		"user_type": "System User", "send_welcome_email": 0, "roles": [{"role": "NGS Internal Staff"}],
 	}).insert(ignore_permissions=True)
 	frappe.db.set_value("NGS Customer", context["customer"], "account_owner", owner.name)
@@ -85,7 +85,7 @@ def _followup_boundary():
 	assert finance_notices._scan_invoices(getdate(today()), [context["customer"]]) == 0
 	notice = frappe.db.get_value(finance_notices.NOTICE, {"customer": context["customer"], "category": finance_notices.PAST_DUE},
 		["recipient", "email_queue"], as_dict=True)
-	assert set(notice.recipient.split(", ")) == {"finance-qa@example.invalid", owner.email}
+	assert set(notice.recipient.split(", ")) == {"finance-qa@example.test", owner.email}
 	receipt, _ = _bank_customer(context, key)
 	payment_reconciliation.apply_payment(receipt, number, 399, "mock-settled", "Verified posted receipt")
 	frappe.get_doc("Email Queue", notice.email_queue).send(force_send=True)
@@ -101,11 +101,11 @@ def run_local_simulation():
 	company = invoicing._json({field: "Synthetic " + field for field in (*invoicing.COMPANY_FIELDS, *invoicing.BANK_FIELDS)})
 	try:
 		with (patch.dict(frappe.conf, {"ngs_enable_mock_shipping": 1, "ngs_enable_prepayment_auto_apply": 1,
-			"ngs_enable_finance_reminders": 1, "ngs_finance_followup_email": "finance-qa@example.invalid"}),
+			"ngs_enable_finance_reminders": 1, "ngs_finance_followup_email": "finance-qa@example.test"}),
 			patch.object(invoicing, "_company_snapshot", return_value=company),
 			patch.object(ngs_order, "sync_ngs_order_to_sales_order"),
 			patch.object(ngs_order, "sync_ngs_order_to_frappe_crm_deal")):
-			context, order, key = _setup()
+			context, order, key = _setup(queue_mail=True)
 			_config(context, key)
 			inbound = _label(order, f"QAFIN-{key}")
 			deferred = invoicing.complete_order(order.name)
@@ -170,7 +170,7 @@ def run_local_simulation():
 			notices = frappe.get_all(finance_notices.NOTICE, filters={"customer": context["customer"]},
 				fields=["category", "recipient", "email_queue"])
 			assert {row.category: row.recipient for row in notices} == {
-				finance_notices.FAILURE: "finance-qa@example.invalid",
+				finance_notices.FAILURE: "finance-qa@example.test",
 				finance_notices.LOW: context["email"],
 			}
 
