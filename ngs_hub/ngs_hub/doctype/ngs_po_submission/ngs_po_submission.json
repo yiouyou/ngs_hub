@@ -1,0 +1,16 @@
+{
+ "doctype": "DocType",
+ "name": "NGS PO Submission",
+ "module": "NGS Hub",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": ["customer", "quote", "authorization", "registration", "notes"],
+ "fields": [
+  {"fieldname": "customer", "fieldtype": "Link", "options": "NGS Customer", "label": "Customer", "reqd": 1},
+  {"fieldname": "quote", "fieldtype": "Link", "options": "NGS Quote", "label": "Quote", "reqd": 1, "search_index": 1},
+  {"fieldname": "authorization", "fieldtype": "Link", "options": "NGS Purchase Authorization", "label": "PO", "reqd": 1},
+  {"fieldname": "registration", "fieldtype": "Link", "options": "File", "label": "Registration"},
+  {"fieldname": "notes", "fieldtype": "Small Text", "label": "Order notes"}
+ ],
+ "permissions": []
+}

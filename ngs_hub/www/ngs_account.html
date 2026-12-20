@@ -45,6 +45,7 @@
       </div>
       <div id="ngs-quote-lines" class="ngs-quote-lines"></div>
       <button type="submit" class="ngs-primary">Create quote</button>
+      <div class="ngs-feedback" role="status" tabindex="-1"></div>
     </form>
     <div id="ngs-quotes" class="ngs-list"></div>
   </section>
@@ -62,12 +63,13 @@
           </label>
           <p class="ngs-orderable-note" id="ngs-orderable-note"></p>
         </div>
-        <div>
+        <div class="ngs-registration">
           <div class="ngs-downloads" aria-label="Sample submission resources">
             {{ sample_submission_links() }}
           </div>
           <label>Sample registration form
             <input name="sample_registration_form" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" required>
+            <span class="ngs-orderable-note" id="ngs-registration-note"></span>
           </label>
         </div>
         <div class="ngs-po-row">
@@ -87,11 +89,13 @@
           </label>
         </div>
         <p class="ngs-order-note" id="ngs-po-note">New POs must be verified before an order is created.</p>
+        <div id="ngs-po-reviews" class="ngs-order-note" aria-live="polite"></div>
       </div>
       <label>Order notes
         <textarea name="notes" rows="4"></textarea>
       </label>
       <button type="submit" class="ngs-primary">Create order</button>
+      <div class="ngs-feedback" role="status" tabindex="-1"></div>
     </form>
     <div id="ngs-orders" class="ngs-list"></div>
   </section>
@@ -125,7 +129,12 @@
   .ngs-text-action { border: 0; background: transparent; color: #0f3d36; font: inherit; font-weight: 700; padding: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   .ngs-text-action:hover { color: #0b2f29; }
   .ngs-po-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
-  .ngs-po-primary { display: grid; grid-template-columns: max-content minmax(220px, 1fr); gap: 14px; align-items: end; min-width: 0; }
+  .ngs-po-primary, .ngs-registration { min-width: 0; overflow-wrap: anywhere; }
+  .ngs-feedback, #ngs-po-reviews { overflow-wrap: anywhere; }
+  .ngs-feedback:empty, #ngs-po-reviews:empty { display: none; }
+  .ngs-feedback { padding: 12px; border-left: 3px solid; color: #175941; background: #ecf7f1; }
+  .ngs-feedback.is-error { color: #902727; background: #fff1ef; }
+  #ngs-po-reviews > div { padding: 6px 0; }
   .ngs-order-mode { min-height: 40px; white-space: nowrap; }
   .ngs-po-row .ngs-po-field { min-width: 0; }
   .ngs-form select { appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg width='12' height='12' viewBox='0 0 12 12' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%2317212b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-position: right 10px center; background-repeat: no-repeat; background-size: 12px 12px; }
@@ -241,7 +250,6 @@
     .ngs-record-head-actions { justify-content: flex-start; padding: 0 16px 14px; }
   }
   @media (max-width: 760px) {
-    .ngs-po-primary { grid-template-columns: max-content minmax(160px, 1fr); }
   }
   @media (max-width: 640px) {
     .ngs-record-toggle { grid-template-columns: 1fr; }
@@ -938,7 +946,7 @@ frappe.ready(() => {
   function setSubmitting(form, isSubmitting, busyText) {
     const button = form.querySelector('button[type="submit"]');
     if (!button) return;
-    if (!button.dataset.idleText) button.dataset.idleText = button.textContent.trim();
+    if (isSubmitting) button.dataset.idleText = button.textContent.trim();
     button.disabled = isSubmitting;
     button.setAttribute('aria-busy', isSubmitting ? 'true' : 'false');
     button.textContent = isSubmitting ? busyText : button.dataset.idleText;
@@ -1116,12 +1124,13 @@ frappe.ready(() => {
   function quoteRecord(quote) {
     const items = quote.items || [];
     const status = quote.status || 'Draft';
+    const pending = state.reviews.some(row => row.quote === quote.name && row.status === 'Pending');
     return `
       <article class="ngs-record" data-record-name="${escape(quote.name)}">
         <div class="ngs-record-head">
           <button type="button" class="ngs-record-toggle" aria-expanded="false">
             <span class="ngs-record-main">
-              <span class="ngs-record-title"><strong>${escape(quote.name)}</strong>${renderStatus(status)}</span>
+              <span class="ngs-record-title"><strong>${escape(quote.name)}</strong>${renderStatus(status)}${pending && !quote.order ? renderStatus('PO pending') : ''}</span>
               <span class="ngs-record-meta">Updated ${escape(formatDate(quote.modified))} · ${escape(itemCountLabel(items))} · ${escape(compactItemSummary(items))}</span>
             </span>
             <span class="ngs-record-side">
@@ -1289,6 +1298,7 @@ frappe.ready(() => {
   }
 
   function render(data) {
+    state.reviews = data.po_reviews || [];
     state.quotes = data.quotes || [];
     state.orders = data.orders || [];
     state.projects = data.projects || [];
@@ -1302,6 +1312,7 @@ frappe.ready(() => {
     document.getElementById('ngs-projects').innerHTML = state.projects.length ? state.projects.map(projectCard).join('') : '<p class="ngs-muted">No projects yet.</p>';
     const quoteSelect = document.querySelector('#ngs-order-form select[name="quote"]');
     const orderableQuotes = state.quotes.filter(isOrderableQuote);
+    quoteSelect.dataset.previous = '';
     quoteSelect.innerHTML = '<option value="">Select quote</option>' + orderableQuotes.map((q) => `<option value="${escape(q.name)}">${escape(q.name)} (${escape(q.status || 'Draft')})</option>`).join('');
     document.getElementById('ngs-orderable-note').innerHTML = orderableQuotes.length
       ? ''
@@ -1356,8 +1367,9 @@ frappe.ready(() => {
     const params = new URLSearchParams(window.location.search);
     const project = params.get('tab') === 'projects' ? params.get('project') : null;
     const response = await frappe.call('ngs_hub.api.portal.get_portal_context', { project });
-    render(response.message || {});
     const authorizations = await frappe.call('ngs_hub.api.portal.get_purchase_authorizations');
+    if (!response.message || !Array.isArray(authorizations.message)) throw new Error('Account unavailable');
+    render(response.message);
     purchaseAuthorizations = authorizations.message || [];
     refreshPurchaseChoices(document.getElementById('ngs-order-form'));
     if (shouldApplyInitialDeepLink) {
@@ -1380,13 +1392,13 @@ frappe.ready(() => {
   }
 
   function startOrderFromQuote(quoteName) {
+    if (orderForm.dataset.busy) return;
     const orderTab = document.getElementById('tab-order');
     activatePanel(orderTab);
-    const orderForm = document.getElementById('ngs-order-form');
     const quoteSelect = document.querySelector('#ngs-order-form select[name="quote"]');
     orderForm.elements.purchase_authorization.value = '';
     quoteSelect.value = quoteName;
-    refreshPurchaseChoices(orderForm);
+    quoteSelect.dispatchEvent(new Event('change', { bubbles: true }));
     quoteSelect.focus();
     orderForm.scrollIntoView({ block: 'start', behavior: 'smooth' });
     setAccountMessage(`Quote ${quoteName} selected for order.`);
@@ -1457,8 +1469,43 @@ frappe.ready(() => {
     openRecordByName('ngs-quotes', quoteName);
   }
 
-  async function uploadFile(file, method = 'upload_file') {
+  function feedback(form, text, error = false) {
+    const box = form.querySelector('.ngs-feedback');
+    box.classList.toggle('is-error', error);
+    box.textContent = text;
+    if (text) {
+      box.focus({ preventScroll: true });
+      box.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function uploadReason(status, data) {
+    if (status === 401 || status === 403) return 'Check your sign-in and file permissions.';
+    if (status === 413 || data?.exc_type === 'MaxFileSizeReachedError') return 'The file is too large. Choose a smaller file.';
+    if (status === 429) return 'Too many attempts. Wait a moment and try again.';
+    if (status >= 500) return 'The server could not process this file. Please try again later.';
+    // Frappe encodes validation messages as an array of JSON strings. Never expose exc or tracebacks.
+    try {
+      const messages = JSON.parse(data._server_messages);
+      const first = typeof messages[0] === 'string' ? JSON.parse(messages[0]) : messages[0];
+      const reason = first?.message;
+      if (typeof reason === 'string' && reason.length < 400 && !/traceback|<[^>]*>/i.test(reason)) {
+        if (/unsafe content/i.test(reason)) return 'This PDF contains unsafe content. Request a non-interactive PDF from the issuer.';
+        return reason;
+      }
+    } catch {
+      // A proxy or an expired session may return HTML instead.
+    }
+    return 'Check the file format and size, then try again.';
+  }
+
+  class UploadError extends Error {}
+
+  const uploaded = new WeakMap();
+  async function uploadFile(file, label, method = 'upload_file') {
     if (!file) return null;
+    if (uploaded.has(file)) return uploaded.get(file);
+    if (!file.size) throw new UploadError(label + ': The file is empty.');
     const form = new FormData();
     form.append('file', file, file.name);
     form.append('is_private', '1');
@@ -1466,36 +1513,64 @@ frappe.ready(() => {
       method: 'POST',
       headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token },
       body: form,
-    });
-    const data = await response.json();
-    if (!response.ok || data.exc) {
-      throw new Error(data._server_messages || data.exc || 'File upload failed');
+    }).catch(() => { throw new UploadError(label + ': Upload interrupted. Check your connection and retry.'); });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.exc || !data?.message?.file_url) {
+      throw new UploadError(label + ' (HTTP ' + response.status + '): ' + uploadReason(response.status, data));
     }
+    uploaded.set(file, data.message.file_url);
     return data.message.file_url;
   }
 
   function refreshPurchaseChoices(form) {
     const control = form.elements.purchase_authorization;
-    const previous = control.value;
+    const quote = state.quotes.find(q => q.name === form.elements.quote.value);
     control.replaceChildren(new Option('Upload a new PO', ''));
     for (const po of purchaseAuthorizations) {
-      if (po.kind === 'Blanket' || po.quote === form.elements.quote.value) {
+      if (quote && (po.kind === 'Blanket' || po.quote === quote.name)) {
+        if (po.services.length && quote.items.some(item => !po.services.includes(item.service))) continue;
+        if (Number(po.available) < quote.total_amount || (Number(po.per_order_limit) > 0 && Number(po.per_order_limit) < quote.total_amount)) continue;
         const scope = po.kind === 'Blanket' ? ` · ${po.services.join(', ')}` : '';
-        control.add(new Option(`${po.kind} · ${po.po_number} · $${po.available} · through ${po.valid_until}${scope}`, po.name));
+        const option = new Option(`${po.kind} · ${po.po_number} · $${po.available} · through ${po.valid_until}${scope}`, po.name);
+        control.add(option);
       }
     }
-    if (Array.from(control.options).some((option) => option.value === previous)) control.value = previous;
+    const reviews = (state.reviews || []).filter(row => row.quote === quote?.name);
+    const list = document.getElementById('ngs-po-reviews');
+    list.replaceChildren();
+    for (const row of reviews) {
+      const entry = document.createElement('div');
+      const available = Array.from(control.options).some(option => option.value === row.authorization);
+      const status = row.status === 'Active' ? (available ? 'Approved' : 'Not available for this quote') : row.status;
+      entry.textContent = [row.authorization, row.kind, status, row.registration].filter(Boolean).join(' · ');
+      list.append(entry);
+    }
     syncOrderMode(form);
+  }
+
+  function savedSubmission(form) {
+    return state.reviews?.find(row => row.quote === form.elements.quote.value &&
+      row.authorization === form.elements.purchase_authorization.value);
   }
 
   function syncOrderMode(form) {
     const selected = Boolean(form.elements.purchase_authorization.value);
+    const saved = savedSubmission(form);
+    document.getElementById('ngs-registration-note').textContent = saved?.registration
+      ? 'Saved: ' + saved.registration + '. Choose a file only to replace it.'
+      : (selected ? 'Required to create an order.' : 'Optional now. Saved with the PO for this quote.');
+    document.getElementById('ngs-po-note').textContent = selected ? 'This PO has been approved.'
+      : 'Upload a purchase order, not a W-9. Verification is required before you can create an order.';
+    if (!form.elements.notes.value || form.elements.notes.value === form.elements.notes.dataset.restored) {
+      form.elements.notes.value = saved?.notes || '';
+      form.elements.notes.dataset.restored = form.elements.notes.value;
+    }
     form.querySelector('.ngs-po-file').hidden = selected;
     form.querySelector('.ngs-po-kind').hidden = selected;
     form.elements.purchase_document_kind.disabled = selected;
     form.elements.po_file.disabled = selected;
     form.elements.po_file.required = !selected;
-    form.elements.sample_registration_form.required = selected;
+    form.elements.sample_registration_form.required = selected && !saved?.registration;
     if (selected) form.elements.po_file.value = '';
     form.querySelector('button[type="submit"]').textContent = selected ? 'Create order' : 'Submit PO';
     updateOrderValidity(form);
@@ -1510,7 +1585,7 @@ frappe.ready(() => {
     const poMessage = selected || poFile ? '' : 'Upload the original PO.';
     form.elements.quote.setCustomValidity(quoteMessage);
     form.elements.po_file.setCustomValidity(poMessage);
-    form.elements.sample_registration_form.setCustomValidity(!selected || sampleForm ? '' : 'Upload the sample registration form.');
+    form.elements.sample_registration_form.setCustomValidity(!form.elements.sample_registration_form.required || sampleForm ? '' : 'Upload the sample registration form.');
   }
 
   function validateOrderForm(form) {
@@ -1555,7 +1630,13 @@ frappe.ready(() => {
       if (action === 'order') startOrderFromQuote(quoteAction.dataset.quote);
       if (action === 'view-order') viewLinkedOrder(quoteAction.dataset.order);
       if (action === 'view-quote') viewLinkedQuote(quoteAction.dataset.quote);
-      if (action === 'cancel') await cancelQuote(quoteAction.dataset.quote);
+      if (action === 'cancel') {
+        try {
+          await cancelQuote(quoteAction.dataset.quote);
+        } catch {
+          feedback(document.getElementById('ngs-quote-form'), 'Cancellation not confirmed. Refresh to check the quote status.', true);
+        }
+      }
       return;
     }
     const toggle = event.target.closest('.ngs-record-toggle');
@@ -1608,6 +1689,9 @@ frappe.ready(() => {
   document.getElementById('ngs-quote-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
+    if (form.querySelector('button[type="submit"]').disabled) return;
+    feedback(form, '');
+    let created;
     setSubmitting(form, true, 'Creating quote...');
     try {
       const items = collectQuoteItems();
@@ -1627,6 +1711,7 @@ frappe.ready(() => {
         ...(requestKey && { request_key: requestKey }),
       });
       if (!response.message?.name) throw new Error('No quote number returned.');
+      created = response.message.name;
       clearQuoteRequestKey(requestKey);
       document.getElementById('ngs-quote-lines').innerHTML = '';
       form.reset();
@@ -1634,49 +1719,94 @@ frappe.ready(() => {
       await load();
       setAccountMessage(`Quote draft ${response.message?.name || ''} created.`);
       document.getElementById('ngs-quotes').scrollIntoView({ block: 'start', behavior: 'smooth' });
-    } finally {
-      setSubmitting(form, false);
-    }
-  });
-
-  document.getElementById('ngs-order-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    if (!validateOrderForm(form)) return;
-    setSubmitting(form, true, 'Creating order...');
-    try {
-      const data = Object.fromEntries(new FormData(form).entries());
-      const poFile = form.elements.po_file.files[0];
-      const poUploadMethod = poFile && /\.(xml|cxml)$/i.test(poFile.name)
-        ? 'ngs_hub.api.portal.upload_purchase_xml' : 'upload_file';
-      data.po_file = data.purchase_authorization ? null : await uploadFile(poFile, poUploadMethod);
-      data.sample_registration_form = data.purchase_authorization
-        ? await uploadFile(form.elements.sample_registration_form.files[0]) : null;
-      const response = await frappe.call('ngs_hub.api.portal.create_order', { payload: JSON.stringify(data) });
-      if (response.message?.status === 'PO pending verification') {
-        form.elements.po_file.value = '';
-        syncOrderMode(form);
-        setAccountMessage('PO received for verification. No order has been created.');
-        return;
-      }
-      form.reset();
-      syncOrderMode(form);
-      await load();
-      setAccountMessage(`Order draft ${response.message?.name || ''} created.`);
-      document.getElementById('ngs-orders').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    } catch {
+      feedback(form, created ? 'Quote ' + created + ' created. Refresh to see it.'
+        : 'Quote not confirmed. Check your entries and existing quotes before retrying.', !created);
     } finally {
       setSubmitting(form, false);
     }
   });
 
   const orderForm = document.getElementById('ngs-order-form');
-  orderForm.elements.quote.addEventListener('change', () => refreshPurchaseChoices(orderForm));
+  orderForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (form.dataset.busy || !validateOrderForm(form)) return;
+    const data = Object.fromEntries(new FormData(form).entries());
+    const approved = Boolean(data.purchase_authorization);
+    const poFile = form.elements.po_file.files[0];
+    const sample = form.elements.sample_registration_form.files[0];
+    form.dataset.busy = 'true';
+    const fields = Array.from(form.querySelectorAll('input:enabled,select:enabled,textarea:enabled'));
+    fields.forEach(field => { field.disabled = true; });
+    setSubmitting(form, true, approved ? 'Creating order...' : 'Submitting PO...');
+    feedback(form, '');
+    let created;
+    try {
+      const method = poFile && /\.(xml|cxml)$/i.test(poFile.name)
+        ? 'ngs_hub.api.portal.upload_purchase_xml' : 'upload_file';
+      data.po_file = approved ? null : await uploadFile(poFile, 'PO file', method);
+      data.sample_registration_form = await uploadFile(sample, 'Sample registration form');
+      const response = await frappe.call('ngs_hub.api.portal.create_order', { payload: JSON.stringify(data) });
+      const result = response.message;
+      if (result?.status === 'PO pending verification' && result.authorization) {
+        form.elements.po_file.value = '';
+        form.elements.sample_registration_form.value = '';
+        const id = result.authorization;
+        const existing = state.reviews.find(row => row.authorization === id && row.quote === data.quote);
+        if (!existing) state.reviews.unshift({
+          quote: data.quote, authorization: id, kind: data.purchase_document_kind,
+          status: 'Pending', registration: result.registration, notes: data.notes,
+        });
+        else existing.registration = result.registration;
+        document.getElementById('ngs-quotes').innerHTML = existingList('Existing quotes', state.quotes, quoteRecord);
+        form.elements.notes.value = '';
+        refreshPurchaseChoices(form);
+        const message = (result.existing ? 'PO already submitted' : 'PO received for verification') +
+          ': ' + id + ' · ' + data.quote + '. No order has been created. ' +
+          (result.registration ? 'Registration saved: ' + result.registration + '. ' : '') +
+          (result.existing ? 'Existing details were not overwritten. Review them after approval. ' : '') +
+          'After approval, select the PO and click Create order.';
+        feedback(form, message);
+        setAccountMessage(message);
+        return;
+      }
+      if (!result?.name) throw new Error('No order number returned.');
+      created = result.name;
+      form.reset();
+      await load();
+      feedback(form, 'Order ' + created + ' created.');
+      document.getElementById('ngs-orders').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    } catch (error) {
+      const fallback = created ? 'Order ' + created + ' created. Refresh to see your orders.'
+        : 'Submission not confirmed. Check your orders and PO status before retrying.';
+      feedback(form, error instanceof UploadError ? error.message : fallback, !created);
+    } finally {
+      delete form.dataset.busy;
+      fields.forEach(field => { field.disabled = false; });
+      setSubmitting(form, false);
+      syncOrderMode(form);
+    }
+  });
+
+  orderForm.elements.quote.addEventListener('change', () => {
+    const quote = orderForm.elements.quote;
+    if (quote.dataset.previous && quote.dataset.previous !== quote.value) {
+      orderForm.elements.po_file.value = '';
+      orderForm.elements.sample_registration_form.value = '';
+      orderForm.elements.notes.value = '';
+    }
+    quote.dataset.previous = quote.value;
+    refreshPurchaseChoices(orderForm);
+  });
   orderForm.elements.purchase_authorization.addEventListener('change', () => syncOrderMode(orderForm));
-  orderForm.elements.po_file.addEventListener('change', () => updateOrderValidity(orderForm));
-  orderForm.elements.sample_registration_form.addEventListener('change', () => updateOrderValidity(orderForm));
+  orderForm.addEventListener('change', () => {
+    feedback(orderForm, '');
+    updateOrderValidity(orderForm);
+  });
   syncOrderMode(orderForm);
 
-  load();
+  load().catch(() => setAccountMessage('Could not load your account. Refresh the page or sign in again.', true));
 });
 </script>
 {% endblock %}

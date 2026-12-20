@@ -11,6 +11,7 @@ after_install = "ngs_hub.install.ensure_ngs_defaults"
 after_migrate = "ngs_hub.install.ensure_ngs_defaults"
 
 extend_doctype_class = {
+	"Sales Order": ["ngs_hub.api.blanket_sales_order.BlanketSalesOrderMixin"],
 	"Email Queue": [
 		"ngs_hub.api.invoicing.InvoiceEmailQueueGuardMixin",
 		"ngs_hub.api.qc_notifications.QCEmailQueueGuardMixin",

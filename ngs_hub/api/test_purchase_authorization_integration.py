@@ -24,7 +24,7 @@ def run_smoke_test():
 			("NGS Quote", {"name": f"PO-TEST-QUOTE-{key}", "customer": customer, "status": "Draft"}),
 			("NGS Quote", {"name": f"PO-TEST-QUOTE2-{key}", "customer": customer, "status": "Draft"}),
 			("NGS Quote", {"name": f"PO-TEST-PORTAL-{key}", "customer": customer, "status": "Draft"}),
-			("File", {"name": f"PO-TEST-SAMPLE-{key}", "file_name": f"{key}.csv",
+			("File", {"name": f"PO-TEST-SAMPLE-{key}", "file_name": f"{key}.csv", "file_size": 32,
 				"file_url": f"/private/files/{key}.csv", "is_private": 1, "owner": frappe.session.user}),
 		):
 			frappe.get_doc({"doctype": doctype, **data}).db_insert()

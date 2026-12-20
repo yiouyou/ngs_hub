@@ -10,6 +10,7 @@ from frappe.utils import getdate, today
 from ngs_hub.api.order_pricing import customer_discount, order_total
 
 AUTH = "NGS Purchase Authorization"
+SUBMISSION = "NGS PO Submission"
 ORDER = "NGS Order"
 CENT = Decimal("0.01")
 PO_EXTENSIONS = (".pdf", ".xml", ".cxml")
@@ -159,15 +160,97 @@ def download_po_original(authorization: str):
 	frappe.local.response.type = "download"
 
 
+def registration_file(url=None, *, saved_id=None):
+	name = saved_id or checked_private_file(url)
+	file = frappe.db.get_value("File", {"name": name, "is_private": 1, "owner": frappe.session.user,
+		"attached_to_doctype": ("is", "not set")}, ["name", "file_name", "file_url", "file_size"], as_dict=True,
+		for_update=True)
+	if not file or not (file.file_url or "").startswith("/private/files/") or (url and file.file_url != url):
+		frappe.throw(_("Upload a new private registration form from this account."), frappe.PermissionError)
+	if not file.file_size or not file.file_name.lower().endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt")):
+		frappe.throw(_("Upload a nonempty registration form in a supported format."))
+	return file
+
+
+def submission_filters(customer, quote, authorization):
+	return {"customer": customer, "quote": quote, "authorization": authorization, "owner": frappe.session.user}
+
+
+def submit_portal_po(customer, quote, payload):
+	# create_order holds the quote lock. Do not replace a saved form on a replay.
+	url = payload.get("sample_registration_form")
+	form = registration_file(url) if url else None
+	if form and url == payload["po_file"]:
+		frappe.throw(_("Select separate files for the PO and the registration form."))
+	kind = payload.get("purchase_document_kind") or "Standard"
+	name = stage_uploaded_po(customer, quote, payload["po_file"], kind)
+	auth = frappe.db.get_value(AUTH, name, ["status", "customer", "kind", "quote"], as_dict=True, for_update=True)
+	if not auth or auth.customer != customer or auth.kind != kind or (kind == "Standard" and auth.quote != quote):
+		frappe.throw(_("This PO cannot be used for this quote."), frappe.PermissionError)
+	if auth.status != "Pending":
+		frappe.throw(_("This PO was already reviewed. Refresh and select an approved PO or contact support."))
+	filters = submission_filters(customer, quote, name)
+	saved = frappe.db.get_value(SUBMISSION, filters, ["name", "registration"], as_dict=True, for_update=True)
+	if not saved:
+		frappe.get_doc({
+			"doctype": SUBMISSION, **filters, "registration": form.name if form else None,
+			"notes": payload.get("notes"),
+		}).insert(ignore_permissions=True)
+	elif form and not saved.registration:
+		frappe.db.set_value(SUBMISSION, saved.name, "registration", form.name)
+	stored = saved.registration if saved and saved.registration else (form.name if form else None)
+	return {
+		"status": "PO pending verification", "authorization": name,
+		"existing": bool(saved), "registration": frappe.db.get_value("File", {
+			"name": stored, "owner": frappe.session.user, "is_private": 1,
+			"attached_to_doctype": ("is", "not set"),
+		}, "file_name") if stored else None,
+	}
+
+
+def saved_registration(customer, quote, authorization):
+	file = frappe.db.get_value(SUBMISSION, submission_filters(customer, quote, authorization), "registration")
+	if not file:
+		frappe.throw(_("Upload the sample registration form before placing an order."))
+	return registration_file(saved_id=file)
+
+
+def portal_reviews(customer, quotes):
+	# Include pending standard uploads that predate submission tracking. Never return original files or staff notes.
+	if not quotes:
+		return []
+	names = [q.name for q in quotes]
+	drafts = frappe.get_all(SUBMISSION, filters={"customer": customer, "owner": frappe.session.user,
+		"quote": ("in", names)}, fields=["quote", "authorization", "registration", "notes"])
+	auths = frappe.get_all(AUTH, filters={"customer": customer}, or_filters={
+		"quote": ("in", names), "name": ("in", [d.authorization for d in drafts] or [""])},
+		fields=["name", "kind", "quote", "status", "owner"], order_by="creation desc")
+	files = {row.name: row.file_name for row in frappe.get_all("File", filters={
+		"name": ("in", [d.registration for d in drafts if d.registration] or [""]),
+		"owner": frappe.session.user, "is_private": 1, "attached_to_doctype": ("is", "not set"),
+	}, fields=["name", "file_name"])}
+	result = []
+	for auth in auths:
+		related = [d for d in drafts if d.authorization == auth.name and
+			(auth.kind == "Blanket" or d.quote == auth.quote)]
+		if not related and auth.kind == "Standard" and auth.owner == frappe.session.user and auth.quote in names:
+			related = [frappe._dict(quote=auth.quote)]
+		for draft in related:
+			result.append({"authorization": auth.name, "quote": draft.quote, "kind": auth.kind,
+				"status": auth.status, "registration": files.get(draft.registration), "notes": draft.notes})
+	return result
+
+
 def available_authorizations(customer):
 	records = frappe.get_all(AUTH, filters={
 		"customer": customer, "status": "Active", "valid_from": ("<=", today()),
 		"valid_until": (">=", today()), "currency": "USD",
-	}, fields=["name", "kind", "po_number", "quote", "valid_until", "ceiling", "used_amount", "authorized_services"])
+	}, fields=["name", "kind", "po_number", "quote", "valid_until", "ceiling", "used_amount", "authorized_services", "per_order_limit"])
 	return [{
 		"name": row.name, "kind": row.kind, "po_number": row.po_number, "quote": row.quote,
 		"available": str(money(row.ceiling) - money(row.used_amount)), "valid_until": row.valid_until,
 		"services": sorted(service_codes(row.authorized_services)),
+		"per_order_limit": row.per_order_limit,
 	} for row in records if money(row.ceiling) > money(row.used_amount)]
 
 

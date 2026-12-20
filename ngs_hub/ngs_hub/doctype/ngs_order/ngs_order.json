@@ -182,6 +182,7 @@
    "fieldtype": "Link",
    "label": "ERPNext Sales Order",
    "options": "Sales Order",
+   "search_index": 1,
    "read_only": 1
   },
   {

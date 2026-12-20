@@ -288,7 +288,7 @@ class TestOrderAdjustments(TestCase):
 		self.audit.assert_not_called()
 
 	def test_post_only_and_reason_required(self):
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[order_adjustments.adjust_order], ["POST"])
+		self.assertEqual(tuple(frappe.allowed_http_methods_for_whitelisted_func[order_adjustments.adjust_order]), ("POST",))
 		for reason in (None, "", "  ", 42):
 			with self.subTest(reason=reason), self.assertRaises(frappe.ValidationError):
 				order_adjustments.adjust_order(self.order.name, reason=reason)

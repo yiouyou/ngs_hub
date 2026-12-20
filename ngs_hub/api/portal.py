@@ -739,6 +739,7 @@ def create_ngs_user_account(payload):
 @frappe.whitelist()
 def get_portal_context(project=None):
 	from ngs_hub.api.project_qc import customer_projects
+	from ngs_hub.api.purchase_authorization import portal_reviews
 	from ngs_hub.api.shipments import decorate_customer_portal
 
 	customer = get_current_customer()
@@ -758,6 +759,7 @@ def get_portal_context(project=None):
 			order_by="modified desc",
 			limit=20,
 		))
+		data["po_reviews"] = portal_reviews(customer, data["quotes"])
 		data["orders"] = attach_order_items(frappe.get_all(
 			"NGS Order",
 			filters={"customer": customer},
@@ -993,35 +995,46 @@ def cancel_quote(quote):
 
 @frappe.whitelist(methods=["POST"])
 def create_order(payload):
-	from ngs_hub.api.purchase_authorization import checked_private_file, stage_uploaded_po
+	from ngs_hub.api.purchase_authorization import registration_file, saved_registration, submit_portal_po
 	customer = get_current_customer()
 	if not customer:
 		frappe.throw(_("No NGS Customer is linked to this user yet. Please contact Athenomics."))
 	payload = _loads(payload)
-	if not payload.get("quote"):
+	if not isinstance(payload.get("quote"), str) or not payload.get("quote"):
 		frappe.throw(_("Select a quote before placing an order."))
 	quote_row = frappe.db.get_value("NGS Quote", payload.get("quote"),
 		["customer", "order"], as_dict=True, for_update=True)
 	if not quote_row or quote_row.customer != customer:
 		frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
 	if quote_row.order:
-		validate_customer_order(quote_row.order, customer)
-		return {"name": quote_row.order, "status": frappe.db.get_value("NGS Order", quote_row.order, "status")}
+		return _existing_order(quote_row.order, customer, payload.get("purchase_authorization"))
 	quote = validate_customer_quote(payload.get("quote"), customer, require_orderable=True)
 	if truthy(payload.get("no_po")):
 		frappe.throw(_("An approved purchase authorization is required."))
 	authorization = payload.get("purchase_authorization")
+	if authorization and not isinstance(authorization, str):
+		frappe.throw(_("Select an approved purchase authorization."))
 	po_file = payload.get("po_file")
 	if authorization and po_file:
 		frappe.throw(_("Select an approved PO or upload a new PO, not both."))
 	if not authorization:
 		if not po_file:
 			frappe.throw(_("Select an approved PO or upload the original PO."))
-		request = stage_uploaded_po(customer, quote, po_file, payload.get("purchase_document_kind") or "Standard")
-		return {"status": "PO pending verification", "authorization": request}
-	sample_file = checked_private_file(payload.get("sample_registration_form"))
-	return place_authorized_order(quote, customer, authorization, payload.get("sample_registration_form"),
-		sample_file, notes=payload.get("notes"))
+		return submit_portal_po(customer, quote, payload)
+	url = payload.get("sample_registration_form")
+	form = registration_file(url) if url else saved_registration(customer, quote, authorization)
+	return place_authorized_order(quote, customer, authorization, form.file_url, form.name, notes=payload.get("notes"))
+
+
+def _existing_order(name, customer, authorization):
+	# Match the locking quote read: a concurrent conversion may post after our snapshot.
+	order = frappe.db.get_value("NGS Order", name, ["customer", "purchase_authorization", "status"],
+		as_dict=True, for_update=True)
+	if not order or order.customer != customer:
+		frappe.throw(_("This order is not available to the current customer."), frappe.PermissionError)
+	if not authorization or order.purchase_authorization != authorization:
+		frappe.throw(_("This quote has already been converted under a different purchase authorization."))
+	return {"name": name, "status": order.status}
 
 
 def place_authorized_order(quote, customer, authorization, sample_url, sample_file, notes=None):
@@ -1029,11 +1042,7 @@ def place_authorized_order(quote, customer, authorization, sample_url, sample_fi
 	if not quote_row or quote_row.customer != customer:
 		frappe.throw(_("This quote is not available to the current customer."), frappe.PermissionError)
 	if quote_row.order:
-		order = frappe.db.get_value("NGS Order", quote_row.order,
-			["customer", "purchase_authorization", "status"], as_dict=True)
-		if not order or order.customer != customer or order.purchase_authorization != authorization:
-			frappe.throw(_("This quote has already been converted under a different purchase authorization."))
-		return {"name": quote_row.order, "status": order.status}
+		return _existing_order(quote_row.order, customer, authorization)
 	validate_customer_quote(quote, customer, require_orderable=True)
 	order = frappe.get_doc({
 		"doctype": "NGS Order",

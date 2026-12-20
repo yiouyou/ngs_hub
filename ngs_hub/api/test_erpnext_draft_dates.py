@@ -12,6 +12,7 @@ from ngs_hub.api import erpnext_sync
 
 def mock_document(**fields):
 	doc = SimpleNamespace(flags=SimpleNamespace(), **fields)
+	doc.get_doc_before_save = Mock(return_value=None)
 	doc.get = lambda key, default=None: getattr(doc, key, default)
 	doc.set = Mock(side_effect=lambda key, value: setattr(doc, key, value))
 	doc.update = Mock(side_effect=lambda values: doc.__dict__.update(values))

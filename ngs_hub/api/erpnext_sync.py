@@ -182,7 +182,9 @@ def sync_ngs_order_to_sales_order(order_doc):
 	if discount or (previous and customer_discount(previous)):
 		_set_sales_order_discount(sales_order, discount)
 	sales_order.flags.ignore_permissions = True
-	with _erpnext_sync_user(order_doc, "NGS Order"):
+	from ngs_hub.api.blanket_sales_order import syncing_sales_order
+
+	with _erpnext_sync_user(order_doc, "NGS Order"), syncing_sales_order(sales_order, order_doc.name):
 		sales_order.save()
 	if discount or (previous and customer_discount(previous)):
 		_validate_discounted_sales_order(sales_order, order_doc)
